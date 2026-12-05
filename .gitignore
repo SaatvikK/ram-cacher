@@ -1,0 +1,15 @@
+# Binaries
+/project-cache
+*.exe
+*.test
+*.out
+
+# Go workspace / vendor
+/go.work
+/go.work.sum
+vendor/
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
