@@ -13,3 +13,7 @@ vendor/
 .idea/
 .vscode/
 .DS_Store
+
+# Claude local notes
+.claude/
+CLAUDE.md

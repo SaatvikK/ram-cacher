@@ -1,0 +1,34 @@
+[
+  {
+    "systemd_name": "scratch-api.service",
+    "name": "Scratch API",
+    "port": "8080",
+    "description": "Throwaway Python test backend with /, /health and /slow endpoints.",
+    "lu": 0,
+    "fu": 0
+  },
+  {
+    "systemd_name": "stirling-pdf.service",
+    "name": "Stirling PDF",
+    "port": "8081",
+    "description": "Web-based PDF toolkit: merge, split, convert and OCR PDFs.",
+    "lu": 0,
+    "fu": 0
+  },
+  {
+    "systemd_name": "memos.service",
+    "name": "Memos",
+    "port": "5230",
+    "description": "Lightweight self-hosted notes and memo hub.",
+    "lu": 0,
+    "fu": 0
+  },
+  {
+    "systemd_name": "uptime-kuma.service",
+    "name": "Uptime Kuma",
+    "port": "3001",
+    "description": "Self-hosted monitoring dashboard for service uptime.",
+    "lu": 0,
+    "fu": 0
+  }
+]
