@@ -8,6 +8,14 @@
     "fu": 0
   },
   {
+    "systemd_name": "scratch-api2.service",
+    "name": "Scratch API 2",
+    "port": "8082",
+    "description": "Throwaway Python test backend with a real unit file, so it can be evicted and started again.",
+    "lu": 0,
+    "fu": 0
+  },
+  {
     "systemd_name": "stirling-pdf.service",
     "name": "Stirling PDF",
     "port": "8081",

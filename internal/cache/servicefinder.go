@@ -3,9 +3,11 @@ package cache
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/coreos/go-systemd/v22/dbus"
@@ -29,12 +31,12 @@ type OnlineService struct {
 	Freq   int
 }
 
-func SFHandler() []OnlineService {
+func SFHandler() ([]OnlineService, error) {
 
 	// get all registered services
-	services, err := findServices("./services.json")
+	services, err := findServices(servicesPath())
 	if err != nil {
-		// do some logging
+		return nil, err
 	}
 
 	var names []string
@@ -44,15 +46,25 @@ func SFHandler() []OnlineService {
 
 	// ... and then find the process ids of the online ones...
 
-	online, pids, mems := findProcesses(names)
+	online, pids, mems, err := findProcesses(names)
+	if err != nil {
+		return nil, err
+	}
 
 	inf := getOnlineInfo(online, services)
 
 	var onlineServices []OnlineService
 
-	for i, service := range online {
+	for i, _ := range inf {
+		// mems and pids are using `online`'s order but everything else is from `inf`
+		// they should all be in the correct order, but assert this here:
+		// (the length check also stops online[i] going out of range if services.json lists a unit twice)
+		if i >= len(online) || inf[i].SystemdName != online[i] {
+			return nil, fmt.Errorf("online services out of step with services.json at %s: PIDs and memory figures would be mismatched", inf[i].SystemdName)
+		}
+
 		OS := OnlineService{
-			SDName: service,
+			SDName: inf[i].SystemdName,
 			Port:   inf[i].Port,
 			PID:    pids[i],
 			MemU:   mems[i],
@@ -63,64 +75,96 @@ func SFHandler() []OnlineService {
 		onlineServices = append(onlineServices, OS)
 	}
 
-	return onlineServices
+	return onlineServices, nil
 
+}
+
+// servicesPath finds services.json: next to the binary first, so it works from any directory,
+// then the working directory, which is where `go run .` from the project root finds it.
+func servicesPath() string {
+	if exe, err := os.Executable(); err == nil {
+		p := filepath.Join(filepath.Dir(exe), "services.json")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return "services.json"
 }
 
 // FindServices reads the registered services JSON file at path and returns every entry.
 func findServices(path string) ([]Service, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("reading services file %s: %w", path, err)
 	}
 
 	var services []Service
 	if err := json.Unmarshal(data, &services); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parsing services file %s: %w", path, err)
 	}
 
 	return services, nil
 }
 
-func findProcesses(sysdnames []string) ([]string, []uint32, []uint64) {
+func findProcesses(sysdnames []string) ([]string, []uint32, []uint64, error) {
 	ctx := context.Background()                     // a real context, never nil
 	conn, err := dbus.NewUserConnectionContext(ctx) // NewSystemConnectionContext for system units
 	if err != nil {
+		return nil, nil, nil, fmt.Errorf("connecting to the systemd user bus: %w", err)
 	}
 	defer conn.Close()
 
 	// get all service objects for each provided name
 	statuses, err := conn.ListUnitsByNamesContext(ctx, sysdnames)
 	if err != nil {
-		log.Fatal(err)
+		return nil, nil, nil, fmt.Errorf("listing units: %w", err)
 	}
 
-	// find the online services
-	var online []string
+	// find the active services
+	var active []string
 	for _, st := range statuses {
 		if st.ActiveState == "active" {
-			online = append(online, st.Name)
+			active = append(active, st.Name)
 		}
 	}
 
-	// then get the PID for each online systemd service
+	// then get the PID and memory for each active service. A unit can stop between the two
+	// calls, so one we can't read is skipped, not fatal. The three slices only ever grow
+	// together, so index i refers to the same service in all of them.
+	var online []string
 	var pids []uint32
 	var mems []uint64
-	for _, serv := range online {
+	for _, serv := range active {
 		props, err := conn.GetUnitTypePropertiesContext(ctx, serv, "Service")
-		pids = append(pids, props["MainPID"].(uint32))
+		if err != nil {
+			log.Printf("Skipping %s: reading its properties failed: %v", serv, err)
+			continue
+		}
+
+		pid, ok := props["MainPID"].(uint32)
+		if !ok {
+			log.Printf("Skipping %s: MainPID missing or not a uint32", serv)
+			continue
+		}
+
+		mem, ok := props["MemoryCurrent"].(uint64)
+		if !ok {
+			log.Printf("Skipping %s: MemoryCurrent missing or not a uint64", serv)
+			continue
+		}
 
 		// systemd reports MaxUint64 ("[not set]") when memory accounting is off for the unit
-		mem := props["MemoryCurrent"].(uint64)
 		if mem == math.MaxUint64 {
 			log.Printf("No memory figure for %s (memory accounting off?), recording 0", serv)
 			mem = 0
 		}
-		mems = append(mems, mem/1024)
 
+		online = append(online, serv)
+		pids = append(pids, pid)
+		mems = append(mems, mem/1024)
 	}
 
-	return online, pids, mems
+	return online, pids, mems, nil
 }
 
 func getOnlineInfo(online []string, allservices []Service) []Service {

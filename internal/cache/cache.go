@@ -1,11 +1,14 @@
 package cache
 
 import (
+	"context"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
-	"os/exec"
 	"time"
+
+	"github.com/coreos/go-systemd/v22/dbus"
 )
 
 func Cacher(port string, req *http.Request) (bool, string) {
@@ -29,54 +32,128 @@ func Cacher(port string, req *http.Request) (bool, string) {
 		return out, err
 	}
 
+	// evict only if there isn't already enough free
 	toFree := memR - memA
-
-
-
+	if toFree > 0 {
+		if err := evict(toFree); err != nil {
+			return false, fmt.Sprintf("Could not free %d KiB: %v", toFree, err)
+		}
+	}
 
 	go spinner(port, req, up)
 
-	<-up
+	if !<-up {
+		return false, "Failed to spin up service on port " + port + "."
+	}
+	return true, ""
 }
 
-func evict(memDiff int, policy ) {
+func evict(memDiff int /*, policy Policy*/) error {
+	ctx := context.Background()
+	conn, err := dbus.NewUserConnectionContext(ctx)
+	if err != nil {
+		return fmt.Errorf("connecting to the systemd user bus: %w", err)
+	}
+	defer conn.Close()
+
 	ctr := 0
 
 	for ctr < memDiff {
 		// call eviction policy
-		polRes := "1" // pid
-		
+
+		onServices, err := SFHandler()
+		if err != nil {
+			return fmt.Errorf("finding online services: %w", err)
+		}
+
+		// evict is of type OnlineService
+		evict, err := policy(onServices)
+		if err != nil {
+			return fmt.Errorf("eviction policy: %w", err)
+		}
+
+		done := make(chan string)
+		_, err = conn.StopUnitContext(ctx, evict.SDName, "replace", done)
+		if err != nil {
+			return fmt.Errorf("stopping %s: %w", evict.SDName, err)
+		}
+
+		if result := <-done; result != "done" {
+			return fmt.Errorf("stopping %s: %s", evict.SDName, result)
+		}
+
+		mem := int(evict.MemU)
+		ctr = ctr + mem
 	}
+
+	return nil
 }
 
 func checkService(port string) bool {
-	_, err := net.DialTimeout("tcp", "127.0.0.1:"+port, 100*time.Millisecond)
+	conn, err := net.DialTimeout("tcp", "127.0.0.1:"+port, 100*time.Millisecond)
 
 	if err != nil {
 		return false // miss
 	}
-	return true // hit
+	conn.Close() // only needed to see that something answered
+	return true  // hit
 }
 
 func spinner(port string, req *http.Request, up chan bool) bool {
-	cmd := exec.CommandContext(req.Context(), "systemd-run", "--user", "--unit=scratch-api", "--collect", "--quiet", "python3", "/home/hermes/shared/scratch-api.py")
-	out, err := cmd.CombinedOutput()
-
+	// find which registered unit serves this port
+	services, err := findServices(servicesPath())
 	if err != nil {
-		log.Println("Issue with spinning up service on port" + port + ".")
-		log.Println(out)
+		log.Printf("Issue with spinning up service on port %s: %v", port, err)
 		up <- false
+		return false
+	}
+
+	unit := ""
+	for _, s := range services {
+		if s.Port == port {
+			unit = s.SystemdName
+			break
+		}
+	}
+	if unit == "" {
+		log.Printf("No registered service on port %s.", port)
+		up <- false
+		return false
+	}
+
+	// start it through systemd, same as `systemctl --user start <unit>`
+	ctx := req.Context()
+	conn, err := dbus.NewUserConnectionContext(ctx)
+	if err != nil {
+		log.Printf("Issue with spinning up %s: connecting to the systemd user bus: %v", unit, err)
+		up <- false
+		return false
+	}
+	defer conn.Close()
+
+	done := make(chan string)
+	if _, err := conn.StartUnitContext(ctx, unit, "replace", done); err != nil {
+		log.Printf("Issue with spinning up %s: %v", unit, err)
+		up <- false
+		return false
+	}
+	if result := <-done; result != "done" {
+		log.Printf("Issue with spinning up %s: %s", unit, result)
+		up <- false
+		return false
 	}
 
 	// now keep calling checkService until we get confirmation
 	timestart := time.Now()
 
-	for time.Since(timestart) < 200*time.Millisecond {
+	for time.Since(timestart) < 1000*time.Millisecond {
 		if checkService(port) == true {
 			log.Println("Service up.")
 			up <- true
 			return true
 		}
+
+		time.Sleep(100 * time.Millisecond)
 	}
 
 	log.Println("Failed to spin  up service.")
