@@ -44,13 +44,15 @@ func GDSF(clk int, freq int, cost int, size int) int {
 	return clk + (freq*cost)/size
 }
 
-var ps []int // priorities
-
 func FAASCACHE(services []OnlineService) (OnlineService, int) {
+	var ps []int // priorities
 
 	for _, service := range services {
 		freq := service.Freq
 		size := service.MemU
+		if service.MemU == 0 {
+			size = 1
+		}
 
 		pi := GDSF(CLK, freq, 0, int(size))
 		ps = append(ps, pi)
