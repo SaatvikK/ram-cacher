@@ -58,6 +58,8 @@ func evict(memDiff int /*, policy Policy*/) error {
 
 	ctr := 0
 
+	var priorities []int
+
 	for ctr < memDiff {
 		// call eviction policy
 
@@ -67,10 +69,7 @@ func evict(memDiff int /*, policy Policy*/) error {
 		}
 
 		// evict is of type OnlineService
-		evict, err := policy(onServices)
-		if err != nil {
-			return fmt.Errorf("eviction policy: %w", err)
-		}
+		evict, priority := FAASCACHE(onServices)
 
 		done := make(chan string)
 		_, err = conn.StopUnitContext(ctx, evict.SDName, "replace", done)
@@ -82,9 +81,16 @@ func evict(memDiff int /*, policy Policy*/) error {
 			return fmt.Errorf("stopping %s: %s", evict.SDName, result)
 		}
 
+		// Keep track of how much memory we've freed
 		mem := int(evict.MemU)
 		ctr = ctr + mem
+
+		// Store this for updating the FAASCACHE clock
+		priorities = append(priorities, priority)
 	}
+
+	// Then update the clock:
+	GDSF_L_UPDATE(priorities)
 
 	return nil
 }

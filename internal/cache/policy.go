@@ -1,0 +1,67 @@
+package cache
+
+import "slices"
+
+// FAASCACHE PAPER: https://homes.luddy.indiana.edu/prateeks/papers/faascache-asplos21.pdf
+
+// GDSF = Greedy-Dual-Size-Frequency (Cherkasova, HP Labs tech report HPL-98-69, 1998).:
+/*
+	For some cached object i:
+		H_i = L + (F_i * C_i)/S_i
+
+	Where:
+		H_i is the priority
+		F_i is the frequency of use
+		C_i is the 'cost' of a miss on i
+		S_i is the size of i
+		L is the global inflation value
+
+
+	Whenever the object is used, H_i is recomputed in terms of the latest L.
+
+	**The eviction policy evicts the item with the smallest H**
+*/
+
+/*
+In FAASCACHE terms, for some container i:
+	P_i = Clk_i + (F_i * C_i)/S_i
+Where:
+	P_i is the priority
+
+	C_i is the time spent cold-starting the container.
+
+	Clk_i is the global inflation value, i.e. the last time the object was used.
+		After evicting container i, Clk_i = P_i. If several containers were evicted then
+		Clk_i = max_{i \in E} {P_i} (where E is the number of containers shut down
+		in one go to make room for the incoming container).
+
+*/
+
+var CLK int
+
+func GDSF(clk int, freq int, cost int, size int) int {
+	// cost is in unix
+	return clk + (freq*cost)/size
+}
+
+var ps []int // priorities
+
+func FAASCACHE(services []OnlineService) (OnlineService, int) {
+
+	for _, service := range services {
+		freq := service.Freq
+		size := service.MemU
+
+		pi := GDSF(CLK, freq, 0, int(size))
+		ps = append(ps, pi)
+	}
+
+	idx := slices.Index(ps, slices.Min(ps))
+
+	return services[idx], ps[idx]
+
+}
+
+func GDSF_L_UPDATE(priorities []int) {
+	CLK = slices.Max(priorities)
+}
