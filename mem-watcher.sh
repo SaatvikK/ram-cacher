@@ -14,18 +14,23 @@ WINDOW=30   # samples kept per service (tunable)
 sample() {
     # 1. read each running service's memory into a JSON object: {"unit.service": KiB, ...}
     local samples='{}'
-    local units unit bytes
+    local units unit port bytes
 
-    units=$(jq -r '.[].systemd_name' "$SERVICES") || return 1
+    units=$(jq -r '.[] | "\(.systemd_name) \(.port)"' "$SERVICES") || return 1
 
-    for unit in $units; do
+    while read -r unit port; do
         systemctl --user is-active --quiet "$unit" || continue # not running: skip
+
+        # still starting: systemd says "active" as soon as the process exists, before the app
+        # has allocated its memory. Only sample once its port is listening, the same point at
+        # which the cacher treats it as up.
+        [[ -n "$(ss -Htln "sport = :$port" 2>/dev/null)" ]] || continue
 
         bytes=$(systemctl --user show -p MemoryCurrent --value "$unit") || continue
         [[ "$bytes" =~ ^[0-9]+$ ]] || continue # "[not set]" or "infinity": no accounting, skip
 
         samples=$(jq --arg u "$unit" --argjson k $((bytes / 1024)) '. + {($u): $k}' <<<"$samples") || return 1
-    done
+    done <<<"$units"
 
     [[ "$samples" == '{}' ]] && return 0 # nothing running: leave the file alone
 

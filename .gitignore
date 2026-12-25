@@ -18,3 +18,4 @@ vendor/
 # Claude local notes
 .claude/
 CLAUDE.md
+/mem-watcher-walkthrough.md
