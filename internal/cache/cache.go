@@ -59,7 +59,7 @@ func evict(memDiff int /*, policy Policy*/) error {
 
 	ctr := 0
 
-	var priorities []int
+	var priorities []float64
 
 	for ctr < memDiff {
 		// call eviction policy

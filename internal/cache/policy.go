@@ -37,15 +37,15 @@ Where:
 
 */
 
-var CLK int
+var CLK float64
 
-func GDSF(clk int, freq int, cost int, size int) float64 {
+func GDSF(clk float64, freq int, cost int, size int) float64 {
 	// cost is in unix
-	return float64(clk) + float64(freq*cost)/float64(size)
+	return clk + float64(freq*cost)/float64(size)
 }
 
-func FAASCACHE(services []OnlineService) (OnlineService, int) {
-	var ps []int // priorities
+func FAASCACHE(services []OnlineService) (OnlineService, float64) {
+	var ps []float64 // priorities
 
 	noserv := OnlineService{}
 
@@ -85,6 +85,6 @@ func costAVE(times []int) int {
 	return sum / len(times)
 }
 
-func GDSF_L_UPDATE(priorities []int) {
+func GDSF_L_UPDATE(priorities []float64) {
 	CLK = slices.Max(priorities)
 }

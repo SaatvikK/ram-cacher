@@ -1,0 +1,3 @@
+# Linguist treats any folder named cache/ as vendored and leaves it out of the
+# language stats; this is our own code, so count it.
+internal/cache/** linguist-vendored=false
