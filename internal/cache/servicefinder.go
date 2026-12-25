@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 
 	"github.com/coreos/go-systemd/v22/dbus"
 )
@@ -20,6 +21,7 @@ type Service struct {
 	Description string `json:"description"`
 	LU          int64  `json:"lu"` // last used, Unix seconds; 0 = never
 	FU          int    `json:"fu"` // frequency of use, request count
+	CS          []int  `json:"cs"` // cold-start times, milliseconds, one per cold start
 }
 
 type OnlineService struct {
@@ -29,6 +31,7 @@ type OnlineService struct {
 	PID    uint32
 	LU     int64
 	Freq   int
+	CS     []int // cold-start times, milliseconds
 }
 
 func SFHandler() ([]OnlineService, error) {
@@ -70,6 +73,7 @@ func SFHandler() ([]OnlineService, error) {
 			MemU:   mems[i],
 			LU:     inf[i].LU,
 			Freq:   inf[i].FU,
+			CS:     inf[i].CS,
 		}
 
 		onlineServices = append(onlineServices, OS)
@@ -89,6 +93,62 @@ func servicesPath() string {
 		}
 	}
 	return "services.json"
+}
+
+// servicesMu stops two cold starts finishing at once from overwriting each other's writes.
+var servicesMu sync.Mutex
+
+// recordColdStart appends a cold-start time (ms) to unit's entry in services.json.
+func recordColdStart(unit string, ms int) error {
+	servicesMu.Lock()
+	defer servicesMu.Unlock()
+
+	path := servicesPath()
+	services, err := findServices(path)
+	if err != nil {
+		return err
+	}
+
+	found := false
+	for i := range services {
+		if services[i].SystemdName == unit {
+			services[i].CS = append(services[i].CS, ms)
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("recording cold start: %s is not in %s", unit, path)
+	}
+
+	data, err := json.MarshalIndent(services, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encoding services file: %w", err)
+	}
+	data = append(data, '\n')
+
+	// write to a temporary file and rename it over the real one, so anything reading
+	// services.json at the same moment sees either the old file or the new one, never half of one
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".services-*.json")
+	if err != nil {
+		return fmt.Errorf("writing services file: %w", err)
+	}
+	defer os.Remove(tmp.Name()) // no-op once the rename has happened
+
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return fmt.Errorf("writing services file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("writing services file: %w", err)
+	}
+	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+		return fmt.Errorf("writing services file: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return fmt.Errorf("writing services file %s: %w", path, err)
+	}
+	return nil
 }
 
 // FindServices reads the registered services JSON file at path and returns every entry.

@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -71,6 +72,12 @@ func evict(memDiff int /*, policy Policy*/) error {
 		// evict is of type OnlineService
 		evict, priority := FAASCACHE(onServices)
 
+		// check if it actually returned a candidate -- if there was no service online
+		// FAASCACHE returns an empty OnlineService object with priority 0.
+		if evict.SDName == "" {
+			return errors.New("Available RAM is insufficient and no services are currently running that can be evicted. Could not start service.")
+		}
+
 		done := make(chan string)
 		_, err = conn.StopUnitContext(ctx, evict.SDName, "replace", done)
 		if err != nil {
@@ -137,6 +144,9 @@ func spinner(port string, req *http.Request, up chan bool) bool {
 	}
 	defer conn.Close()
 
+	// time the cold start: from asking systemd to start it until its port answers
+	coldStart := time.Now()
+
 	done := make(chan string)
 	if _, err := conn.StartUnitContext(ctx, unit, "replace", done); err != nil {
 		log.Printf("Issue with spinning up %s: %v", unit, err)
@@ -154,8 +164,13 @@ func spinner(port string, req *http.Request, up chan bool) bool {
 
 	for time.Since(timestart) < 1000*time.Millisecond {
 		if checkService(port) == true {
+			ms := int(time.Since(coldStart).Milliseconds())
 			log.Println("Service up.")
-			up <- true
+			up <- true // release the held request first, then record the time
+
+			if err := recordColdStart(unit, ms); err != nil {
+				log.Printf("Could not record cold start for %s: %v", unit, err)
+			}
 			return true
 		}
 

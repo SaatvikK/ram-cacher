@@ -47,6 +47,12 @@ func GDSF(clk int, freq int, cost int, size int) int {
 func FAASCACHE(services []OnlineService) (OnlineService, int) {
 	var ps []int // priorities
 
+	noserv := OnlineService{}
+
+	if len(services) == 0 {
+		return noserv, 0
+	}
+
 	for _, service := range services {
 		freq := service.Freq
 		size := service.MemU
@@ -54,7 +60,9 @@ func FAASCACHE(services []OnlineService) (OnlineService, int) {
 			size = 1
 		}
 
-		pi := GDSF(CLK, freq, 0, int(size))
+		cost := costAVE(service.CS)
+
+		pi := GDSF(CLK, freq, cost, int(size))
 		ps = append(ps, pi)
 	}
 
@@ -62,6 +70,19 @@ func FAASCACHE(services []OnlineService) (OnlineService, int) {
 
 	return services[idx], ps[idx]
 
+}
+
+// costAVE returns the mean of a service's recorded cold-start times (ms), or 0 if it has none yet.
+func costAVE(times []int) int {
+	if len(times) == 0 {
+		return 0
+	}
+
+	sum := 0
+	for _, t := range times {
+		sum += t
+	}
+	return sum / len(times)
 }
 
 func GDSF_L_UPDATE(priorities []int) {
