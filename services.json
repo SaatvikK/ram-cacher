@@ -5,7 +5,10 @@
     "port": "8080",
     "description": "Throwaway Python test backend with /, /health and /slow endpoints.",
     "fu": 0,
-    "cs": []
+    "cs": [],
+    "mem_init": 262144,
+    "mem_samples": [],
+    "mem_r": 0
   },
   {
     "systemd_name": "scratch-api2.service",
@@ -13,7 +16,10 @@
     "port": "8082",
     "description": "Throwaway Python test backend with a real unit file, so it can be evicted and started again.",
     "fu": 0,
-    "cs": []
+    "cs": [],
+    "mem_init": 262144,
+    "mem_samples": [],
+    "mem_r": 0
   },
   {
     "systemd_name": "stirling-pdf.service",
@@ -21,7 +27,10 @@
     "port": "8081",
     "description": "Web-based PDF toolkit: merge, split, convert and OCR PDFs.",
     "fu": 0,
-    "cs": []
+    "cs": [],
+    "mem_init": 262144,
+    "mem_samples": [],
+    "mem_r": 0
   },
   {
     "systemd_name": "memos.service",
@@ -29,7 +38,10 @@
     "port": "5230",
     "description": "Lightweight self-hosted notes and memo hub.",
     "fu": 0,
-    "cs": []
+    "cs": [],
+    "mem_init": 262144,
+    "mem_samples": [],
+    "mem_r": 0
   },
   {
     "systemd_name": "uptime-kuma.service",
@@ -37,6 +49,9 @@
     "port": "3001",
     "description": "Self-hosted monitoring dashboard for service uptime.",
     "fu": 0,
-    "cs": []
+    "cs": [],
+    "mem_init": 262144,
+    "mem_samples": [],
+    "mem_r": 0
   }
 ]

@@ -19,8 +19,11 @@ type Service struct {
 	Name        string `json:"name"`
 	Port        string `json:"port"`
 	Description string `json:"description"`
-	FU          int    `json:"fu"` // frequency of use, request count
-	CS          []int  `json:"cs"` // cold-start times, milliseconds, one per cold start
+	FU          int    `json:"fu"`          // frequency of use, request count
+	CS          []int  `json:"cs"`          // cold-start times, milliseconds, one per cold start
+	MemInit     int    `json:"mem_init"`    // user-entered RAM requirement, KiB; used until mem_r is set
+	MemSamples  []int  `json:"mem_samples"` // RAM usage samples from the watcher, KiB
+	MemR        int    `json:"mem_r"`       // average RAM usage, KiB, calculated by the watcher; 0 = not yet known
 }
 
 type OnlineService struct {
@@ -30,6 +33,7 @@ type OnlineService struct {
 	PID    uint32
 	Freq   int
 	CS     []int // cold-start times, milliseconds
+	MemR   int   // average RAM usage, KiB (mem_r)
 }
 
 func SFHandler() ([]OnlineService, error) {
@@ -71,6 +75,7 @@ func SFHandler() ([]OnlineService, error) {
 			MemU:   mems[i],
 			Freq:   inf[i].FU,
 			CS:     inf[i].CS,
+			MemR:   inf[i].MemR,
 		}
 
 		onlineServices = append(onlineServices, OS)
@@ -90,6 +95,21 @@ func servicesPath() string {
 		}
 	}
 	return "services.json"
+}
+
+func findServiceDetails(port string) (Service, bool, error) {
+	services, err := findServices(servicesPath())
+	if err != nil {
+		return Service{}, false, fmt.Errorf("looking up service on port %s: %w", port, err)
+	}
+
+	for _, service := range services {
+		if service.Port == port {
+			return service, true, nil
+		}
+	}
+
+	return Service{}, false, nil
 }
 
 // servicesMu stops two cold starts finishing at once from overwriting each other's writes.

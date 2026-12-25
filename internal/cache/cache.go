@@ -12,6 +12,10 @@ import (
 	"github.com/coreos/go-systemd/v22/dbus"
 )
 
+// coldStartTimeout is how long spinner waits for a started service's port to answer before
+// reporting the start as failed. Tunable: see "Tuning" in the to-do list.
+var coldStartTimeout = 60 * time.Second
+
 func Cacher(port string, req *http.Request) (bool, string) {
 	// check if the service is already up or not
 	if checkService(port) == true {
@@ -25,7 +29,14 @@ func Cacher(port string, req *http.Request) (bool, string) {
 	up := make(chan bool, 1)
 
 	// calculate memory required by the service on average
-	memR := 262144 // estimated memory this service would take
+	serv, res, ferr := findServiceDetails(port)
+	if ferr != nil {
+		return false, fmt.Sprintf("Could not read service details for port %s: %v", port, ferr)
+	}
+	if res == false {
+		return false, "No registered service on port " + port + "."
+	}
+	memR := serv.MemR // estimated memory this service would take
 
 	out, err, memA := availableMemory()
 	if out == false {
@@ -167,7 +178,7 @@ func spinner(port string, req *http.Request, up chan bool) bool {
 	// now keep calling checkService until we get confirmation
 	timestart := time.Now()
 
-	for time.Since(timestart) < 1000*time.Millisecond {
+	for time.Since(timestart) < coldStartTimeout {
 		if checkService(port) == true {
 			ms := int(time.Since(coldStart).Milliseconds())
 			log.Println("Service up.")
