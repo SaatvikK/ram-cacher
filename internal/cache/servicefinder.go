@@ -19,7 +19,6 @@ type Service struct {
 	Name        string `json:"name"`
 	Port        string `json:"port"`
 	Description string `json:"description"`
-	LU          int64  `json:"lu"` // last used, Unix seconds; 0 = never
 	FU          int    `json:"fu"` // frequency of use, request count
 	CS          []int  `json:"cs"` // cold-start times, milliseconds, one per cold start
 }
@@ -29,7 +28,6 @@ type OnlineService struct {
 	Port   string
 	MemU   uint64
 	PID    uint32
-	LU     int64
 	Freq   int
 	CS     []int // cold-start times, milliseconds
 }
@@ -71,7 +69,6 @@ func SFHandler() ([]OnlineService, error) {
 			Port:   inf[i].Port,
 			PID:    pids[i],
 			MemU:   mems[i],
-			LU:     inf[i].LU,
 			Freq:   inf[i].FU,
 			CS:     inf[i].CS,
 		}
@@ -98,7 +95,8 @@ func servicesPath() string {
 // servicesMu stops two cold starts finishing at once from overwriting each other's writes.
 var servicesMu sync.Mutex
 
-// recordColdStart appends a cold-start time (ms) to unit's entry in services.json.
+// recordColdStart appends a cold-start time (ms) to unit's entry in services.json and
+// adds one to its frequency (fu).
 func recordColdStart(unit string, ms int) error {
 	servicesMu.Lock()
 	defer servicesMu.Unlock()
@@ -113,6 +111,7 @@ func recordColdStart(unit string, ms int) error {
 	for i := range services {
 		if services[i].SystemdName == unit {
 			services[i].CS = append(services[i].CS, ms)
+			services[i].FU++
 			found = true
 			break
 		}

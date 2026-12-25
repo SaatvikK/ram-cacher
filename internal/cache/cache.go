@@ -13,7 +13,6 @@ import (
 )
 
 func Cacher(port string, req *http.Request) (bool, string) {
-
 	// check if the service is already up or not
 	if checkService(port) == true {
 		log.Println("HIT: Service already up, releasing request.")
@@ -66,6 +65,7 @@ func evict(memDiff int /*, policy Policy*/) error {
 
 		onServices, err := SFHandler()
 		if err != nil {
+			GDSF_L_UPDATE(priorities)
 			return fmt.Errorf("finding online services: %w", err)
 		}
 
@@ -75,16 +75,19 @@ func evict(memDiff int /*, policy Policy*/) error {
 		// check if it actually returned a candidate -- if there was no service online
 		// FAASCACHE returns an empty OnlineService object with priority 0.
 		if evict.SDName == "" {
+			GDSF_L_UPDATE(priorities)
 			return errors.New("Available RAM is insufficient and no services are currently running that can be evicted. Could not start service.")
 		}
 
 		done := make(chan string)
 		_, err = conn.StopUnitContext(ctx, evict.SDName, "replace", done)
 		if err != nil {
+			GDSF_L_UPDATE(priorities)
 			return fmt.Errorf("stopping %s: %w", evict.SDName, err)
 		}
 
 		if result := <-done; result != "done" {
+			GDSF_L_UPDATE(priorities)
 			return fmt.Errorf("stopping %s: %s", evict.SDName, result)
 		}
 
@@ -101,6 +104,8 @@ func evict(memDiff int /*, policy Policy*/) error {
 
 	return nil
 }
+
+///// SERVICES STUFFFFFFFF
 
 func checkService(port string) bool {
 	conn, err := net.DialTimeout("tcp", "127.0.0.1:"+port, 100*time.Millisecond)

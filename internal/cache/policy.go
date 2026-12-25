@@ -49,6 +49,12 @@ func FAASCACHE(services []OnlineService) (OnlineService, float64) {
 
 	noserv := OnlineService{}
 
+	// Remove any services with MemU == 0. We can't rightfully
+	// remove a service of arbitrary memory. Dangerous.
+	services = slices.DeleteFunc(services, func(s OnlineService) bool {
+		return s.MemU == 0
+	})
+
 	if len(services) == 0 {
 		return noserv, 0
 	}
@@ -56,9 +62,6 @@ func FAASCACHE(services []OnlineService) (OnlineService, float64) {
 	for _, service := range services {
 		freq := service.Freq
 		size := service.MemU
-		if service.MemU == 0 {
-			size = 1
-		}
 
 		cost := costAVE(service.CS)
 
@@ -85,6 +88,11 @@ func costAVE(times []int) int {
 	return sum / len(times)
 }
 
+// GDSF_L_UPDATE moves the clock up to the highest priority evicted. With nothing evicted
+// (e.g. evict failed on its first pass) there's nothing to account for, so it does nothing.
 func GDSF_L_UPDATE(priorities []float64) {
+	if len(priorities) == 0 {
+		return
+	}
 	CLK = slices.Max(priorities)
 }
