@@ -39,9 +39,9 @@ Where:
 
 var CLK int
 
-func GDSF(clk int, freq int, cost int, size int) int {
+func GDSF(clk int, freq int, cost int, size int) float64 {
 	// cost is in unix
-	return clk + (freq*cost)/size
+	return float64(clk) + float64(freq*cost)/float64(size)
 }
 
 func FAASCACHE(services []OnlineService) (OnlineService, int) {
