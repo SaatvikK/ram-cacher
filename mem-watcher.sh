@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# mem-watcher.sh: every INTERVAL seconds, records the RAM use of each running registered
+# service into services.json (mem_samples, newest WINDOW kept) and sets mem_r to their average.
+#
+# Usage: ./mem-watcher.sh [path/to/services.json]
+# Default: the services.json next to this script.
+
+set -uo pipefail
+
+SERVICES="${1:-$(dirname "$(readlink -f "$0")")/services.json}"
+INTERVAL=30 # seconds between samples (tunable)
+WINDOW=30   # samples kept per service (tunable)
+
+sample() {
+    # 1. read each running service's memory into a JSON object: {"unit.service": KiB, ...}
+    local samples='{}'
+    local units unit bytes
+
+    units=$(jq -r '.[].systemd_name' "$SERVICES") || return 1
+
+    for unit in $units; do
+        systemctl --user is-active --quiet "$unit" || continue # not running: skip
+
+        bytes=$(systemctl --user show -p MemoryCurrent --value "$unit") || continue
+        [[ "$bytes" =~ ^[0-9]+$ ]] || continue # "[not set]" or "infinity": no accounting, skip
+
+        samples=$(jq --arg u "$unit" --argjson k $((bytes / 1024)) '. + {($u): $k}' <<<"$samples") || return 1
+    done
+
+    [[ "$samples" == '{}' ]] && return 0 # nothing running: leave the file alone
+
+    # 2. add the samples to services.json in one pass, trim to WINDOW, recompute mem_r
+    local tmp
+    tmp=$(mktemp "$(dirname "$SERVICES")/.services-XXXXXX.json") || return 1
+
+    if jq --argjson s "$samples" --argjson w "$WINDOW" '
+        map(
+            if $s[.systemd_name] != null then
+                .mem_samples = ((.mem_samples // []) + [$s[.systemd_name]])[-$w:]
+                | .mem_r = ((.mem_samples | add) / (.mem_samples | length) | floor)
+            else
+                .
+            end
+        )' "$SERVICES" >"$tmp"; then
+        chmod 644 "$tmp"
+        mv "$tmp" "$SERVICES"
+    else
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
+while true; do
+    sample || echo "mem-watcher: sampling failed, will retry in ${INTERVAL}s" >&2
+    sleep "$INTERVAL"
+done
