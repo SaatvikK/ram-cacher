@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Throwaway test backend for project-cache.
+"""Throwaway test backend for RAM Cacher.
 
 Usage: scratch-api.py [port]   (default 8082, binds 127.0.0.1)
 

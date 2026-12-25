@@ -1,82 +1,166 @@
-# project cache
+# RAM Cacher
 
-_Placeholder name — the real one hasn't been settled yet._
+**Run more self-hosted services than your RAM can hold.**
 
-**Purpose:** a RAM-aware cache layer that keeps self-hosted services resident only while they
-are being asked for.
+RAM Cacher sits in front of your self-hosted services and keeps them running only while
+people are actually using them. When a request comes in for a service that's stopped, it
+frees up memory by stopping the services least worth keeping, starts the one you asked for,
+and then lets the request through. From the client's side, the request just takes a moment
+longer.
 
-## Problem statement
+It treats your server's RAM like a cache: services are the cached objects, and a request
+for a stopped service is a cache miss.
 
-Plenty of people run their self-hosted services on small VPS boxes — a 2 GB instance is
-typical, and a 2 GB box is where this hurts. The RAM is the binding constraint, not CPU:
+> **Status: early development.** The core pieces work and have been tested on their own
+> (probing, starting and stopping services, measuring cold starts, the eviction policy),
+> but they aren't wired into the proxy yet. It isn't ready to put in front of real
+> services. See [Roadmap](#roadmap).
 
-- many services are wanted at once (web UI, PDF tool, notes, DNS, mail, bots …)
-- when one of them actually does real work its peak footprint is far above its idle one —
-  asking Stirling to merge two PDFs is enough to take the box down (observed on a 2 GB box:
-  the server ran out of RAM and the request died)
+---
 
-Paying for a bigger instance to cover peaks that last seconds is wasteful, and the peaks are
-not predictable enough to pre-allocate.
+## Why
 
-## The idea
+Lots of people self-host on small VPS instances, and 2 GB is a common size. On a box like
+that, memory runs out long before CPU does:
 
-Put a small cache layer in front of the services. RAM becomes the cache, services become the
-cached objects, and an incoming request becomes a page fault.
+- **You want a lot of services at once:** a web UI, a PDF tool, notes, bots, monitoring…
+- **Peaks are far bigger than idle:** when a service actually does work, it can use much
+  more than it does sitting idle. Asking Stirling PDF to merge two files was enough to run a
+  2 GB box out of memory and kill the request.
 
-The layer sits at the application layer and catches every request aimed at a managed service.
-On each request:
+Paying for a bigger instance to cover peaks that last a few seconds is wasteful, and they're
+too unpredictable to plan around. Most of those services sit idle most of the time anyway,
+so there's no need to keep them all in memory at once.
 
-1. **Catch** — the request is intercepted instead of reaching the service directly.
-2. **Hold** — the layer keeps the request queued and does not pass it on yet.
-3. **Probe** — it queries the target service itself. A response means the service is resident
-   (cache hit).
-   - **hit** → forward the request and let it run as usual.
-   - **no response** → the service isn't running; this is a cache **miss**, continue below.
-4. **Estimate** — work out, on average, how much RAM this service usually takes.
-5. **Evict** — compare that footprint against what is currently free. If room is needed,
-   decide how many resident services must go to make room, pick them by the eviction policy,
-   and evict them.
-6. **Fill** — spin the new service up, then release the held request into it, so from the
-   client's side the request simply took a little longer.
+## How it works
 
-## Components
+![Block diagram: client → reverse proxy → service, with the cache path off the proxy](block-diagram.png)
 
-| Piece | Job |
+Every request for a managed service goes through RAM Cacher's reverse proxy:
+
+1. **Probe.** RAM Cacher checks whether the service is answering on its port.
+   - **Hit:** it's running, so the request goes straight through.
+   - **Miss:** it isn't running, so the request is held while the next steps run.
+2. **Make room.** RAM Cacher reads how much memory is available (`MemAvailable` from
+   `/proc/meminfo`). If there isn't enough for the service, it asks the eviction policy which
+   running service to stop. It stops that one through systemd, and repeats until there's
+   enough room.
+3. **Start.** It starts the service's systemd unit and waits for its port to answer,
+   timing how long the cold start took.
+4. **Release.** The held request goes through to the newly started service.
+
+Everything goes through systemd's D-Bus API. Each service's live memory figure comes from
+its unit's `MemoryCurrent`, which covers every process in the unit, and stopping a unit takes
+all of its processes down with it.
+
+## The eviction policy
+
+RAM Cacher evicts using **Greedy-Dual-Size-Frequency** (GDSF), applied to services the way
+[FaasCache](https://homes.luddy.indiana.edu/prateeks/papers/faascache-asplos21.pdf)
+(Fuerst & Sharma, ASPLOS 2021) applies it to keeping serverless functions warm. Each running
+service $i$ gets a priority:
+
+$$P_i = \text{CLK} + \frac{F_i \cdot C_i}{S_i}$$
+
+| Term | Meaning | Where it comes from |
+| --- | --- | --- |
+| $F_i$ | Frequency | The number of times RAM Cacher has cold-started the service |
+| $C_i$ | Cost of a miss | The average of the service's measured cold-start times, in ms |
+| $S_i$ | Size | The service's current memory use, from systemd |
+| $\text{CLK}$ | A logical clock | Moves up to the highest priority evicted after each eviction, so services used recently rank above ones last used long ago |
+
+The service with the **lowest** priority is evicted first. In practice, RAM Cacher prefers
+to keep services that are:
+- **used often** (high $F$)
+- **slow to start** (high $C$), because a miss on those costs the most
+- **small** (low $S$), because keeping them costs little memory
+
+A few safety rules apply:
+- **Only services listed in `services.json` are ever touched.** Anything you don't register,
+  such as DNS or the box's own essentials, is left alone completely.
+- **A service whose memory use systemd can't report is never evicted.** RAM Cacher won't stop
+  something when it can't tell how much memory that would free.
+
+Further reading: Cherkasova, *Improving WWW Proxies Performance with Greedy-Dual-Size-Frequency
+Caching Policy* (HP Labs HPL-98-69, 1998); Cao & Irani, *Cost-Aware WWW Proxy Caching
+Algorithms* (USITS 1997).
+
+## Configuration
+
+Services are registered in `services.json`, which is looked up next to the binary first and
+then in the current directory:
+
+```json
+[
+  {
+    "systemd_name": "stirling-pdf.service",
+    "name": "Stirling PDF",
+    "port": "8081",
+    "description": "Web-based PDF toolkit.",
+    "fu": 0,
+    "cs": []
+  }
+]
+```
+
+| Field | Meaning |
 | --- | --- |
-| Request interceptor | watches the managed ports, catches requests, holds them while a miss is resolved |
-| Liveness probe | asks a service whether it is up, to tell a hit from a miss |
-| Footprint estimator | per-service figure for "how much RAM this usually takes" |
-| Evictor | decides which resident services to drop and how many are needed |
-| Lifecycle manager | starts and stops the services (units/containers) |
+| `systemd_name` | The service's systemd unit, including `.service` |
+| `name`, `description` | Human-readable labels |
+| `port` | The local port the service listens on, which RAM Cacher probes |
+| `fu` | How many times RAM Cacher has cold-started it. **Maintained automatically.** |
+| `cs` | Its measured cold-start times in ms. **Maintained automatically.** |
 
-## Open questions (not settled in the brief)
-
-- **Interception mechanism** — listen on every port and route, versus an explicit per-service
-  port mapping.
-- **How the footprint is known** — measured by sampling while running, declared by the service,
-  or learned per service over time; peak or steady state.
-- **Eviction policy** — nothing chosen yet: least-recently-requested, smallest footprint first,
-  longest-idle first, or a mix.
-- **Cold-start budget** — how long a held request may wait before the client gives up, and what
-  the layer does when a service starts slower than that.
-- **Stateful and in-flight services** — evicting a service that is mid-request, or that holds
-  state, is a different problem from evicting an idle one.
-- **Simultaneous misses** — several misses at once competing for the same freed RAM.
-- **Never-evict set** — some services can't be evicted at all (DNS for the box, for example).
+Each service needs a real systemd unit file, so that it can be stopped and started again
+whenever it's needed.
 
 ## Requirements
 
-- Go 1.26+ (`/usr/local/go/bin/go` on this machine; not on the default PATH)
+- Linux with systemd, with services running as **user units** for now (`systemctl --user`).
+  System-wide units are on the roadmap.
+- Memory accounting turned on, so systemd can report each unit's memory use. This is the
+  default on modern distros that use cgroup v2.
+- Go 1.26 or later, to build from source.
 
-## Development
+## Building
 
 ```bash
-go build ./...
-go run .
-go test ./...
+go build -o ram-cacher .
 ```
 
-## Status
+The proxy currently listens on `:3000`. Until the cache is wired into it (see below), it
+forwards everything straight to a single backend.
 
-Scaffolded: Go module `github.com/SaatvikK/project-cache`. Architecture recorded above;
-nothing implemented yet.
+`scratch/scratch-api.py` is a tiny test backend with `/`, `/health` and a `/slow` endpoint
+that takes 3 s. It's useful for watching held requests and cold starts.
+
+## Project layout
+
+```
+main.go                          reverse proxy entry point
+internal/cache/cache.go          hit/miss handling, eviction loop, probing, starting services
+internal/cache/policy.go         GDSF / FaasCache eviction policy
+internal/cache/servicefinder.go  services.json, systemd queries, recording cold starts
+internal/cache/memchecker.go     available memory from /proc/meminfo
+services.json                    registered services
+scratch/scratch-api.py           test backend
+```
+
+## Roadmap
+
+- [x] Probe, start and stop services through systemd's D-Bus API
+- [x] Live per-service memory use from systemd
+- [x] Measure cold-start time and frequency for each service, stored in `services.json`
+- [x] GDSF / FaasCache eviction policy
+- [ ] Wire the cache into the reverse proxy, routing each request to its service
+- [ ] Protect services that are in the middle of a request from eviction
+- [ ] Support system-wide units as well as user units
+- [ ] Better estimates of how much memory a service needs *before* it starts
+- [ ] A configurable cold-start timeout for slow starters, such as Java apps
+- [ ] Handle several cache misses at once competing for the same freed memory
+- [ ] A CLI for registering services and checking the cache's state
+- [ ] Tests
+
+## License
+
+[MIT](LICENSE)

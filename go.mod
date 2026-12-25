@@ -1,4 +1,4 @@
-module github.com/SaatvikK/project-cache
+module github.com/SaatvikK/ram-cacher
 
 go 1.26.5
 
