@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/coreos/go-systemd/v22/dbus"
@@ -16,7 +17,7 @@ import (
 // reporting the start as failed. Tunable: see "Tuning" in the to-do list.
 var coldStartTimeout = 60 * time.Second
 
-func Cacher(port string, req *http.Request) (bool, string) {
+func Cacher(port string, req *http.Request, mutex *sync.Mutex) (bool, string) {
 	// check if the service is already up or not
 	if checkService(port) == true {
 		log.Println("HIT: Service already up, releasing request.")
@@ -24,6 +25,16 @@ func Cacher(port string, req *http.Request) (bool, string) {
 	}
 
 	// spin it up if not
+	// Lock the mutex
+	mutex.Lock()
+
+	// Now that we've locked it, check if another thread has already spuun our service up
+	if checkService(port) {
+		mutex.Unlock()
+		return true, "Another thread already started it."
+	}
+
+	// We've confirmed a true miss
 	log.Println("MISS: Spinning up service now.")
 
 	up := make(chan bool, 1)
@@ -31,15 +42,18 @@ func Cacher(port string, req *http.Request) (bool, string) {
 	// calculate memory required by the service on average
 	serv, res, ferr := findServiceDetails(port)
 	if ferr != nil {
+		mutex.Unlock()
 		return false, fmt.Sprintf("Could not read service details for port %s: %v", port, ferr)
 	}
 	if res == false {
+		mutex.Unlock()
 		return false, "No registered service on port " + port + "."
 	}
 	memR := serv.MemR // estimated memory this service would take
 
 	out, err, memA := availableMemory()
 	if out == false {
+		mutex.Unlock()
 		return out, err
 	}
 
@@ -47,6 +61,7 @@ func Cacher(port string, req *http.Request) (bool, string) {
 	toFree := memR - memA
 	if toFree > 0 {
 		if err := evict(toFree); err != nil {
+			mutex.Unlock()
 			return false, fmt.Sprintf("Could not free %d KiB: %v", toFree, err)
 		}
 	}
@@ -54,8 +69,11 @@ func Cacher(port string, req *http.Request) (bool, string) {
 	go spinner(port, req, up)
 
 	if !<-up {
+		mutex.Unlock()
 		return false, "Failed to spin up service on port " + port + "."
 	}
+
+	mutex.Unlock()
 	return true, ""
 }
 
@@ -130,7 +148,7 @@ func checkService(port string) bool {
 
 func spinner(port string, req *http.Request, up chan bool) bool {
 	// find which registered unit serves this port
-	services, err := findServices(servicesPath())
+	services, err := FindServices(ServicesPath())
 	if err != nil {
 		log.Printf("Issue with spinning up service on port %s: %v", port, err)
 		up <- false

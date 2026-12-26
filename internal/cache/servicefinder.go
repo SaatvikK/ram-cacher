@@ -18,10 +18,10 @@ type Service struct {
 	SystemdName string `json:"systemd_name"`
 	Name        string `json:"name"`
 	Port        string `json:"port"`
+	ProxyP      string `json:"proxyp"` // port the proxy listens on for this service
 	Description string `json:"description"`
 	FU          int    `json:"fu"`          // frequency of use, request count
 	CS          []int  `json:"cs"`          // cold-start times, milliseconds, one per cold start
-	MemInit     int    `json:"mem_init"`    // user-entered RAM requirement, KiB; used until mem_r is set
 	MemSamples  []int  `json:"mem_samples"` // RAM usage samples from the watcher, KiB
 	MemR        int    `json:"mem_r"`       // average RAM usage, KiB, calculated by the watcher; 0 = not yet known
 }
@@ -39,7 +39,7 @@ type OnlineService struct {
 func SFHandler() ([]OnlineService, error) {
 
 	// get all registered services
-	services, err := findServices(servicesPath())
+	services, err := FindServices(ServicesPath())
 	if err != nil {
 		return nil, err
 	}
@@ -85,9 +85,9 @@ func SFHandler() ([]OnlineService, error) {
 
 }
 
-// servicesPath finds services.json: next to the binary first, so it works from any directory,
+// ServicesPath finds services.json: next to the binary first, so it works from any directory,
 // then the working directory, which is where `go run .` from the project root finds it.
-func servicesPath() string {
+func ServicesPath() string {
 	if exe, err := os.Executable(); err == nil {
 		p := filepath.Join(filepath.Dir(exe), "services.json")
 		if _, err := os.Stat(p); err == nil {
@@ -98,7 +98,7 @@ func servicesPath() string {
 }
 
 func findServiceDetails(port string) (Service, bool, error) {
-	services, err := findServices(servicesPath())
+	services, err := FindServices(ServicesPath())
 	if err != nil {
 		return Service{}, false, fmt.Errorf("looking up service on port %s: %w", port, err)
 	}
@@ -121,8 +121,8 @@ func recordColdStart(unit string, ms int) error {
 	servicesMu.Lock()
 	defer servicesMu.Unlock()
 
-	path := servicesPath()
-	services, err := findServices(path)
+	path := ServicesPath()
+	services, err := FindServices(path)
 	if err != nil {
 		return err
 	}
@@ -171,7 +171,7 @@ func recordColdStart(unit string, ms int) error {
 }
 
 // FindServices reads the registered services JSON file at path and returns every entry.
-func findServices(path string) ([]Service, error) {
+func FindServices(path string) ([]Service, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("reading services file %s: %w", path, err)

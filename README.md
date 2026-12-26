@@ -114,6 +114,19 @@ then in the current directory:
 Each service needs a real systemd unit file, so that it can be stopped and started again
 whenever it's needed.
 
+### Which services to register
+
+Only register a service if it's fine for it to be stopped when nobody is using it:
+
+- **Request-driven services only.** A stopped service does nothing in the background. Anything
+  that has to keep running between requests — a monitor like Uptime Kuma, scheduled jobs, sync,
+  notifications — stops doing that work when it's evicted, until the next request starts it
+  again. Leave those services out of `services.json` and RAM Cacher will never touch them.
+- **Services you don't mind waiting for.** A request to a stopped service waits for its cold
+  start. Small apps start in under a second, but larger ones, Java apps especially, can take
+  much longer on a small VPS. Only register services you don't mind waiting up to a minute for
+  on a cold start.
+
 ## Requirements
 
 - Linux with systemd, with services running as **user units** for now (`systemctl --user`).
