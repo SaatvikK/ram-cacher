@@ -112,11 +112,11 @@ func findServiceDetails(port string) (Service, bool, error) {
 	return Service{}, false, nil
 }
 
-// servicesMu stops two cold starts finishing at once from overwriting each other's writes.
+// servicesMu stops two writes to services.json (cold starts, request counts) from overwriting
+// each other.
 var servicesMu sync.Mutex
 
-// recordColdStart appends a cold-start time (ms) to unit's entry in services.json and
-// adds one to its frequency (fu).
+// recordColdStart appends a cold-start time (ms) to unit's entry in services.json.
 func recordColdStart(unit string, ms int) error {
 	servicesMu.Lock()
 	defer servicesMu.Unlock()
@@ -131,7 +131,6 @@ func recordColdStart(unit string, ms int) error {
 	for i := range services {
 		if services[i].SystemdName == unit {
 			services[i].CS = append(services[i].CS, ms)
-			services[i].FU++
 			found = true
 			break
 		}
@@ -140,6 +139,38 @@ func recordColdStart(unit string, ms int) error {
 		return fmt.Errorf("recording cold start: %s is not in %s", unit, path)
 	}
 
+	return writeServices(path, services)
+}
+
+// RecordRequest adds one to the frequency (fu) of the service on port in services.json.
+// The proxy calls it once per request, hit or miss.
+func RecordRequest(port string) error {
+	servicesMu.Lock()
+	defer servicesMu.Unlock()
+
+	path := ServicesPath()
+	services, err := FindServices(path)
+	if err != nil {
+		return err
+	}
+
+	found := false
+	for i := range services {
+		if services[i].Port == port {
+			services[i].FU++
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("recording request: no service on port %s in %s", port, path)
+	}
+
+	return writeServices(path, services)
+}
+
+// writeServices writes services to path. The caller must hold servicesMu.
+func writeServices(path string, services []Service) error {
 	data, err := json.MarshalIndent(services, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encoding services file: %w", err)

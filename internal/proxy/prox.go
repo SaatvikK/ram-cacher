@@ -46,6 +46,14 @@ func SpinUpProxy(realp string, proxyp string, proxyChan chan error, mutex *sync.
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		log.Printf("Incoming: %s proxied to %s from %s", r.Method, r.URL.Path, r.RemoteAddr)
 
+		// count every request towards the service's frequency (fu). In the background, so the
+		// request isn't held up by the services.json write.
+		go func() {
+			if err := cache.RecordRequest(realp); err != nil {
+				log.Printf("Could not record request for port %s: %v", realp, err)
+			}
+		}()
+
 		ok, msg := cache.Cacher(realp, r, mutex)
 
 		if !ok {
