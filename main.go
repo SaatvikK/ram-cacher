@@ -23,11 +23,14 @@ func main() {
 	// wait group
 	var mutex sync.Mutex
 
+	// In-Use Group
+	var inUse []string // ports
+
 	for i, _ := range allRealPs {
 		realp := allRealPs[i]
 		proxyp := allProxyPs[i]
 
-		go proxy.SpinUpProxy(realp, proxyp, proxyChan, &mutex)
+		go proxy.SpinUpProxy(realp, proxyp, proxyChan, &mutex, inUse)
 	}
 
 	for range allRealPs {

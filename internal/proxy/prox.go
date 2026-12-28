@@ -31,7 +31,7 @@ func GetPorts() ([]string, []string, error) {
 	return proxyPorts, ports, nil
 }
 
-func SpinUpProxy(realp string, proxyp string, proxyChan chan error, mutex *sync.Mutex) {
+func SpinUpProxy(realp string, proxyp string, proxyChan chan error, mutex *sync.Mutex, inUse []string) {
 	target, _ := url.Parse("http://localhost:" + realp)
 
 	proxy := &httputil.ReverseProxy{
