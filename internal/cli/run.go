@@ -1,0 +1,134 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/SaatvikK/ram-cacher/internal/proxy"
+)
+
+func run(args []string, e *env) int {
+	if len(args) != 0 {
+		fmt.Fprintln(e.errOut, "usage: ram-cacher run")
+		return 2
+	}
+
+	allProxyPs, allRealPs, err := proxy.GetPorts()
+	if err != nil {
+		log.Printf("Could not read proxy ports: %v", err)
+		return 1
+	}
+
+	if len(allRealPs) != len(allProxyPs) {
+		log.Printf("Got %d proxy ports but %d real ports from services.json.", len(allProxyPs), len(allRealPs))
+		return 1
+	}
+	if len(allRealPs) == 0 {
+		log.Printf("No services registered in %s. Add one with ram-cacher add.", e.path)
+		return 1
+	}
+
+	// Ctrl-C or systemctl stop: cancels ctx, which stops the watcher
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	stopWatcher := startWatcher(ctx, e.path)
+	defer stopWatcher()
+
+	proxyChan := make(chan error)
+
+	// wait group
+	var mutex sync.Mutex
+
+	// In-Use Group
+	var inUse []string // ports
+
+	for i, _ := range allRealPs {
+		realp := allRealPs[i]
+		proxyp := allProxyPs[i]
+
+		go proxy.SpinUpProxy(realp, proxyp, proxyChan, &mutex, inUse)
+	}
+
+	for range allRealPs {
+		select {
+		case err := <-proxyChan: // one receive per proxy
+			fmt.Println(err)
+		case <-ctx.Done():
+			log.Println("Shutting down.")
+			return 0
+		}
+	}
+
+	log.Println("Every proxy has stopped.")
+	return 1
+}
+
+// startWatcher runs mem-watcher.sh on services.json in the background and returns a function
+// that stops it. If the script can't be found, it logs a warning and carries on: mem_r values
+// from `add` still keep the budget, they just don't get refined.
+func startWatcher(ctx context.Context, servicesPath string) (stop func()) {
+	script := findWatcher()
+	if script == "" {
+		log.Println("Warning: mem-watcher.sh not found next to the binary or in the current directory; RAM use won't be measured.")
+		return func() {}
+	}
+	if abs, err := filepath.Abs(servicesPath); err == nil {
+		servicesPath = abs
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	cmd := exec.CommandContext(ctx, "bash", script, servicesPath)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	// its own process group, so stopping it also stops the `sleep` it's waiting in
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = 3 * time.Second
+
+	if err := cmd.Start(); err != nil {
+		cancel()
+		log.Printf("Warning: could not start %s: %v; RAM use won't be measured.", script, err)
+		return func() {}
+	}
+	log.Printf("Memory watcher started (%s, pid %d).", script, cmd.Process.Pid)
+
+	done := make(chan struct{})
+	go func() {
+		err := cmd.Wait()
+		if ctx.Err() == nil {
+			log.Printf("Warning: memory watcher exited on its own (%v); RAM use is no longer being measured.", err)
+		}
+		close(done)
+	}()
+
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+// findWatcher looks for mem-watcher.sh next to the binary, then in the working directory,
+// the same order cache.ServicesPath uses for services.json.
+func findWatcher() string {
+	if exe, err := os.Executable(); err == nil {
+		p := filepath.Join(filepath.Dir(exe), "mem-watcher.sh")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	if _, err := os.Stat("mem-watcher.sh"); err == nil {
+		if abs, err := filepath.Abs("mem-watcher.sh"); err == nil {
+			return abs
+		}
+	}
+	return ""
+}

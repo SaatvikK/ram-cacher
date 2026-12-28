@@ -147,6 +147,23 @@ forwards everything straight to a single backend.
 `scratch/scratch-api.py` is a tiny test backend with `/`, `/health` and a `/slow` endpoint
 that takes 3 s. It's useful for watching held requests and cold starts.
 
+## Usage
+
+```bash
+ram-cacher add                  # register a service: asks for anything you don't pass as a flag
+ram-cacher add --unit memos --port 5230 --proxyp 15230 --ram 150
+ram-cacher list                 # registered services: running or stopped, memory, requests, cold starts
+ram-cacher remove memos         # unregister (doesn't stop it)
+ram-cacher run                  # start the proxies and the memory watcher
+```
+
+- `--port` is where the service itself listens, and `--proxyp` is the port RAM Cacher listens
+  on for it. Point clients at `--proxyp`.
+- `--ram` is a first estimate in MiB. It keeps the memory budget safe until the watcher has
+  measured the service, and the measurements replace it.
+- `add` and `remove` refuse to run while `ram-cacher run` is up. Stop it, make the change,
+  then start it again.
+
 ## Project layout
 
 ```
@@ -171,7 +188,7 @@ scratch/scratch-api.py           test backend
 - [ ] Better estimates of how much memory a service needs *before* it starts
 - [ ] A configurable cold-start timeout for slow starters, such as Java apps
 - [ ] Handle several cache misses at once competing for the same freed memory
-- [ ] A CLI for registering services and checking the cache's state
+- [x] A CLI for registering services and checking the cache's state
 - [ ] Tests
 
 ## License

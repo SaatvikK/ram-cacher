@@ -139,7 +139,7 @@ func recordColdStart(unit string, ms int) error {
 		return fmt.Errorf("recording cold start: %s is not in %s", unit, path)
 	}
 
-	return writeServices(path, services)
+	return WriteServices(path, services)
 }
 
 // RecordRequest adds one to the frequency (fu) of the service on port in services.json.
@@ -166,11 +166,12 @@ func RecordRequest(port string) error {
 		return fmt.Errorf("recording request: no service on port %s in %s", port, path)
 	}
 
-	return writeServices(path, services)
+	return WriteServices(path, services)
 }
 
-// writeServices writes services to path. The caller must hold servicesMu.
-func writeServices(path string, services []Service) error {
+// WriteServices writes services to path atomically. Inside this process, callers must hold
+// servicesMu; the CLI (a separate process) only writes while the proxy is stopped.
+func WriteServices(path string, services []Service) error {
 	data, err := json.MarshalIndent(services, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encoding services file: %w", err)
