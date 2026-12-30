@@ -25,9 +25,9 @@ func TestExplainDenied(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := explainDenied(c.err)
+			got := explainDeniedPerms(c.err)
 			if strings.Contains(got.Error(), hint) != c.wantHint {
-				t.Errorf("explainDenied(%v) = %q, want hint: %v", c.err, got, c.wantHint)
+				t.Errorf("explainDeniedPerms(%v) = %q, want hint: %v", c.err, got, c.wantHint)
 			}
 			// the original error is still inside (compared by name: a dbus.Error holding a
 			// slice can't be compared with ==, so errors.Is can't be used)

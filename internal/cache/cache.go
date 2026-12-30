@@ -245,13 +245,25 @@ func spinner(port string, req *http.Request, up chan bool, reqID string) bool {
 	coldStart := time.Now()
 	log.Printf("[cacher] %s starting %s", reqID, unit)
 
-	done := make(chan string)
+	done := make(chan string, 1)
 	if _, err := conn.StartUnitContext(ctx, unit, "replace", done); err != nil {
 		log.Printf("[cacher] %s can't start %s: %v", reqID, unit, explainDeniedPerms(err))
 		up <- false
 		return false
 	}
-	if result := <-done; result != "done" {
+
+	// timeout for systemd to start it
+	var result string
+	select {
+	case result = <-done: // systemd started it. continue.
+	case <-time.After(30 * time.Second):
+		// gave up after 30 s.
+		log.Printf("[cacher] %s can't start %s: systemd didn't finish the start job within 30s; giving up", reqID, unit)
+		up <- false
+		return false
+	}
+
+	if result != "done" {
 		log.Printf("[cacher] %s can't start %s: systemd says %q", reqID, unit, result)
 		up <- false
 		return false
