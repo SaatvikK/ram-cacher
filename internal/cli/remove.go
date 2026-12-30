@@ -38,6 +38,7 @@ func remove(args []string, e *env) int {
 		return fail(err)
 	}
 
+	logToFile(e.path, "[cli] removed %s from %s", unit, e.path)
 	fmt.Fprintf(e.out, "Removed %s from %s. RAM Cacher won't touch it any more; it wasn't stopped, so it's in whatever state it was.\n", unit, e.path)
 	return 0
 }

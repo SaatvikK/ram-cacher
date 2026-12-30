@@ -1,5 +1,7 @@
 package cache
 
+import "log"
+
 // In-flight request tracking: a service that's in the middle of answering a request must not
 // be evicted.
 //
@@ -35,6 +37,10 @@ func (u *InUse) changeUsage(msg InUseMsg, inUse map[string]int) map[string]int {
 	if msg.Started {
 		inUse[msg.Port]++
 	} else {
+		if inUse[msg.Port] <= 0 {
+			// a Finished without a matching Started: a bug somewhere, so say so
+			log.Printf("[inuse] request finished on :%s but none was in flight", msg.Port)
+		}
 		inUse[msg.Port]--
 		if inUse[msg.Port] <= 0 {
 			delete(inUse, msg.Port)

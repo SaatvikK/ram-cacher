@@ -248,25 +248,25 @@ func findProcesses(sysdnames []string) ([]string, []uint32, []uint64, error) {
 	for _, serv := range active {
 		props, err := conn.GetUnitTypePropertiesContext(ctx, serv, "Service")
 		if err != nil {
-			log.Printf("Skipping %s: reading its properties failed: %v", serv, err)
+			log.Printf("[servicefinder] skipping %s: reading its properties failed: %v", serv, err)
 			continue
 		}
 
 		pid, ok := props["MainPID"].(uint32)
 		if !ok {
-			log.Printf("Skipping %s: MainPID missing or not a uint32", serv)
+			log.Printf("[servicefinder] skipping %s: MainPID missing or not a uint32", serv)
 			continue
 		}
 
 		mem, ok := props["MemoryCurrent"].(uint64)
 		if !ok {
-			log.Printf("Skipping %s: MemoryCurrent missing or not a uint64", serv)
+			log.Printf("[servicefinder] skipping %s: MemoryCurrent missing or not a uint64", serv)
 			continue
 		}
 
 		// systemd reports MaxUint64 ("[not set]") when memory accounting is off for the unit
 		if mem == math.MaxUint64 {
-			log.Printf("No memory figure for %s (memory accounting off?), recording 0", serv)
+			log.Printf("[servicefinder] no memory figure for %s (memory accounting off?), recording 0", serv)
 			mem = 0
 		}
 

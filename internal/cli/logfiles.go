@@ -12,24 +12,28 @@ import (
 )
 
 // setupLogs makes the logs directory next to services.json and sends everything written with
-// the log package (every package's log.Printf) to both stderr and that day's file,
-// logs/YYYY-MM-DD.log. The returned function closes the file.
+// the log package (every package's log.Printf) to that day's file, logs/YYYY-MM-DD.log, and
+// also to stderr if toStderr is set. The returned function closes the file.
 //
 // If the directory can't be made, it warns and logs go to stderr only: a logging problem
 // shouldn't stop the cacher.
-func setupLogs(servicesPath string) (dir string, closeLogs func()) {
+func setupLogs(servicesPath string, toStderr bool) (dir string, closeLogs func()) {
 	dir = filepath.Join(filepath.Dir(servicesPath), "logs")
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
 	}
 
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		log.Printf("Warning: could not create log directory %s: %v; logging to stderr only.", dir, err)
+		log.Printf("[cli] warning: could not create log directory %s: %v; logging to stderr only", dir, err)
 		return "", func() {}
 	}
 
 	daily := &dailyFile{dir: dir, now: time.Now}
-	log.SetOutput(io.MultiWriter(os.Stderr, daily))
+	if toStderr {
+		log.SetOutput(io.MultiWriter(os.Stderr, daily))
+	} else {
+		log.SetOutput(daily)
+	}
 	return dir, func() {
 		log.SetOutput(os.Stderr)
 		daily.Close()
@@ -113,5 +117,14 @@ func (l *lineLogger) Flush() {
 	if len(l.buf) > 0 {
 		l.logf(l.prefix + string(l.buf))
 		l.buf = nil
+	}
+}
+
+// logToFile writes one line to the day's log file only (not the terminal), for the commands
+// that run briefly: add and remove.
+func logToFile(servicesPath, format string, args ...any) {
+	if dir, closeLogs := setupLogs(servicesPath, false); dir != "" {
+		log.Printf(format, args...)
+		closeLogs()
 	}
 }

@@ -152,6 +152,7 @@ func add(args []string, e *env) int {
 		return fail(err)
 	}
 
+	logToFile(e.path, "[cli] added %s to %s: port %s, proxy port %s, mem_r %d MiB (estimate), name %q", s.SystemdName, e.path, s.Port, s.ProxyP, mib, s.Name)
 	fmt.Fprintf(e.out, "Registered %s: clients use port %s, the service runs on %s, starting estimate %d MiB.\n", s.SystemdName, s.ProxyP, s.Port, mib)
 	fmt.Fprintf(e.out, "Saved to %s. Start (or restart) ram-cacher run to pick it up.\n", e.path)
 	return 0

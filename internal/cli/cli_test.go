@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SaatvikK/ram-cacher/internal/cache"
 )
@@ -88,6 +89,20 @@ func TestAddAllFlagsCreatesFile(t *testing.T) {
 	if !strings.Contains(out.String(), "Registered app.service") {
 		t.Errorf("stdout: %s", out)
 	}
+	logged := todaysLog(t, e)
+	if !strings.Contains(logged, "[cli] added app.service") || !strings.Contains(logged, "mem_r 300 MiB") {
+		t.Errorf("log file should record the add: %q", logged)
+	}
+	if errOut.Len() != 0 {
+		t.Errorf("add should log to the file only, not the terminal: %q", errOut)
+	}
+}
+
+// todaysLog returns the day's log file next to e's services.json ("" if there isn't one).
+func todaysLog(t *testing.T, e *env) string {
+	t.Helper()
+	b, _ := os.ReadFile(filepath.Join(filepath.Dir(e.path), "logs", time.Now().Format("2006-01-02")+".log"))
+	return string(b)
 }
 
 func TestAddPrompts(t *testing.T) {
@@ -199,6 +214,9 @@ func TestAddRejects(t *testing.T) {
 			if got := read(t, e); len(got) != 1 {
 				t.Errorf("file changed: %+v", got)
 			}
+			if l := todaysLog(t, e); l != "" {
+				t.Errorf("a refused add shouldn't log a change: %q", l)
+			}
 		})
 	}
 }
@@ -260,6 +278,9 @@ func TestRemove(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "wasn't stopped") {
 		t.Errorf("stdout: %s", out)
+	}
+	if !strings.Contains(todaysLog(t, e), "[cli] removed memos.service") {
+		t.Errorf("log file should record the remove: %q", todaysLog(t, e))
 	}
 
 	if code := dispatch([]string{"remove", "memos.service"}, e); code != 1 {

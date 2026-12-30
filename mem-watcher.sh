@@ -49,6 +49,13 @@ sample() {
         )' "$SERVICES" >"$tmp"; then
         chmod 644 "$tmp"
         mv "$tmp" "$SERVICES"
+
+        # 3. one line saying what was sampled and what each mem_r is now (MiB, 1 decimal)
+        jq -r --argjson s "$samples" '
+            def mib: . / 1024 * 10 | floor / 10;
+            [ .[] | select($s[.systemd_name] != null)
+              | "\(.systemd_name) \($s[.systemd_name] | mib) MiB (mem_r now \(.mem_r | mib) MiB over \(.mem_samples | length) samples)" ]
+            | "sampled " + join(", ")' "$SERVICES"
     else
         rm -f "$tmp"
         return 1

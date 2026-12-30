@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,25 +19,30 @@ import (
 // reporting the start as failed. Tunable: see "Tuning" in the to-do list.
 var coldStartTimeout = 60 * time.Second
 
-func Cacher(port string, req *http.Request, mutex *sync.Mutex, inUse *InUse) (bool, string) {
+// Cacher makes sure the service on port is up before the request goes through. reqID and unit
+// are only for the log lines.
+func Cacher(port string, req *http.Request, mutex *sync.Mutex, inUse *InUse, reqID string, unit string) (bool, string) {
 	// check if the service is already up or not
 	if checkService(port) == true {
-		log.Println("HIT: Service already up, releasing request.")
+		log.Printf("[cacher] %s HIT %s", reqID, unit)
 		return true, ""
 	}
 
 	// spin it up if not
 	// Lock the mutex
+	waitStart := time.Now()
 	mutex.Lock()
+	waited := time.Since(waitStart).Round(time.Millisecond) // time spent queued behind other misses
 
 	// Now that we've locked it, check if another thread has already spuun our service up
 	if checkService(port) {
 		mutex.Unlock()
+		log.Printf("[cacher] %s HIT %s after waiting %s for the miss lock (another request started it)", reqID, unit, waited)
 		return true, "Another thread already started it."
 	}
 
 	// We've confirmed a true miss
-	log.Println("MISS: Spinning up service now.")
+	log.Printf("[cacher] %s MISS %s (waited %s for the miss lock)", reqID, unit, waited)
 
 	up := make(chan bool, 1)
 
@@ -60,14 +66,23 @@ func Cacher(port string, req *http.Request, mutex *sync.Mutex, inUse *InUse) (bo
 
 	// evict only if there isn't already enough free
 	toFree := memR - memA
+	unknown := ""
+	if memR == 0 {
+		unknown = " (mem_r is 0: not known yet)"
+	}
 	if toFree > 0 {
-		if err := evict(toFree, inUse); err != nil {
+		log.Printf("[cacher] %s memory: %s needs %s%s, %s available → must free %s", reqID, unit, mib(memR), unknown, mib(memA), mib(toFree))
+	} else {
+		log.Printf("[cacher] %s memory: %s needs %s%s, %s available → enough, no eviction", reqID, unit, mib(memR), unknown, mib(memA))
+	}
+	if toFree > 0 {
+		if err := evict(toFree, inUse, reqID); err != nil {
 			mutex.Unlock()
 			return false, fmt.Sprintf("Could not free %d KiB: %v", toFree, err)
 		}
 	}
 
-	go spinner(port, req, up)
+	go spinner(port, req, up, reqID)
 
 	if !<-up {
 		mutex.Unlock()
@@ -78,7 +93,27 @@ func Cacher(port string, req *http.Request, mutex *sync.Mutex, inUse *InUse) (bo
 	return true, ""
 }
 
-func evict(memDiff int, inUse *InUse /*, policy Policy*/) error {
+func evict(memDiff int, inUse *InUse, reqID string /*, policy Policy*/) (err error) {
+	ctr := 0
+
+	var priorities []float64
+	var stopped []string
+
+	clkBefore := CLK
+	log.Printf("[evict] %s need to free %s (CLK %.4g)", reqID, mib(memDiff), clkBefore)
+
+	// summary line, on every way out. Runs after the GDSF_L_UPDATE before each return, so it
+	// sees the new clock.
+	defer func() {
+		summary := fmt.Sprintf("stopped %d (%s), freed %s of %s needed; CLK %.4g → %.4g",
+			len(stopped), orNone(stopped), mib(ctr), mib(memDiff), clkBefore, CLK)
+		if err != nil {
+			log.Printf("[evict] %s gave up (%v); so far %s", reqID, err, summary)
+		} else {
+			log.Printf("[evict] %s done: %s", reqID, summary)
+		}
+	}()
+
 	ctx := context.Background()
 	conn, err := dbus.NewUserConnectionContext(ctx)
 	if err != nil {
@@ -86,11 +121,9 @@ func evict(memDiff int, inUse *InUse /*, policy Policy*/) error {
 	}
 	defer conn.Close()
 
-	ctr := 0
-
-	var priorities []float64
-
+	pass := 0
 	for ctr < memDiff {
+		pass++
 		// call eviction policy
 
 		onServices, err := SFHandler()
@@ -101,6 +134,24 @@ func evict(memDiff int, inUse *InUse /*, policy Policy*/) error {
 
 		// never evict a service that's in the middle of a request. Asked fresh on every pass.
 		busy := inUse.Busy()
+
+		// log what the policy will choose from, and what's left out and why. The priorities
+		// are worked out the same way FAASCACHE does.
+		var candidates, skipped []string
+		for _, s := range onServices {
+			switch {
+			case slices.Contains(busy, s.Port):
+				skipped = append(skipped, s.SDName+" (busy)")
+			case s.MemU == 0:
+				skipped = append(skipped, s.SDName+" (no memory figure)")
+			default:
+				p := GDSF(CLK, s.Freq, costAVE(s.CS), int(s.MemU))
+				candidates = append(candidates, fmt.Sprintf("%s (priority %.4g: %s, fu %d, cold start %d ms)",
+					s.SDName, p, mib(int(s.MemU)), s.Freq, costAVE(s.CS)))
+			}
+		}
+		log.Printf("[evict] %s pass %d: candidates: %s; skipped: %s", reqID, pass, orNone(candidates), orNone(skipped))
+
 		onServices = slices.DeleteFunc(onServices, func(s OnlineService) bool {
 			return slices.Contains(busy, s.Port)
 		})
@@ -114,6 +165,8 @@ func evict(memDiff int, inUse *InUse /*, policy Policy*/) error {
 			GDSF_L_UPDATE(priorities)
 			return errors.New("Available RAM is insufficient and no running service can be evicted (every one is busy with a request or has no memory figure). Could not start service.")
 		}
+
+		log.Printf("[evict] %s stopping %s (lowest priority, %.4g)", reqID, evict.SDName, priority)
 
 		done := make(chan string)
 		_, err = conn.StopUnitContext(ctx, evict.SDName, "replace", done)
@@ -133,6 +186,8 @@ func evict(memDiff int, inUse *InUse /*, policy Policy*/) error {
 
 		// Store this for updating the FAASCACHE clock
 		priorities = append(priorities, priority)
+		stopped = append(stopped, evict.SDName)
+		log.Printf("[evict] %s stopped %s: freed %s, %s of %s so far", reqID, evict.SDName, mib(mem), mib(ctr), mib(memDiff))
 	}
 
 	// Then update the clock:
@@ -153,11 +208,11 @@ func checkService(port string) bool {
 	return true  // hit
 }
 
-func spinner(port string, req *http.Request, up chan bool) bool {
+func spinner(port string, req *http.Request, up chan bool, reqID string) bool {
 	// find which registered unit serves this port
 	services, err := FindServices(ServicesPath())
 	if err != nil {
-		log.Printf("Issue with spinning up service on port %s: %v", port, err)
+		log.Printf("[cacher] %s can't start the service on :%s: %v", reqID, port, err)
 		up <- false
 		return false
 	}
@@ -170,7 +225,7 @@ func spinner(port string, req *http.Request, up chan bool) bool {
 		}
 	}
 	if unit == "" {
-		log.Printf("No registered service on port %s.", port)
+		log.Printf("[cacher] %s can't start anything: no registered service on :%s", reqID, port)
 		up <- false
 		return false
 	}
@@ -179,7 +234,7 @@ func spinner(port string, req *http.Request, up chan bool) bool {
 	ctx := req.Context()
 	conn, err := dbus.NewUserConnectionContext(ctx)
 	if err != nil {
-		log.Printf("Issue with spinning up %s: connecting to the systemd user bus: %v", unit, err)
+		log.Printf("[cacher] %s can't start %s: connecting to the systemd user bus: %v", reqID, unit, err)
 		up <- false
 		return false
 	}
@@ -187,15 +242,16 @@ func spinner(port string, req *http.Request, up chan bool) bool {
 
 	// time the cold start: from asking systemd to start it until its port answers
 	coldStart := time.Now()
+	log.Printf("[cacher] %s starting %s", reqID, unit)
 
 	done := make(chan string)
 	if _, err := conn.StartUnitContext(ctx, unit, "replace", done); err != nil {
-		log.Printf("Issue with spinning up %s: %v", unit, err)
+		log.Printf("[cacher] %s can't start %s: %v", reqID, unit, err)
 		up <- false
 		return false
 	}
 	if result := <-done; result != "done" {
-		log.Printf("Issue with spinning up %s: %s", unit, result)
+		log.Printf("[cacher] %s can't start %s: systemd says %q", reqID, unit, result)
 		up <- false
 		return false
 	}
@@ -206,11 +262,11 @@ func spinner(port string, req *http.Request, up chan bool) bool {
 	for time.Since(timestart) < coldStartTimeout {
 		if checkService(port) == true {
 			ms := int(time.Since(coldStart).Milliseconds())
-			log.Println("Service up.")
+			log.Printf("[cacher] %s %s up after %d ms (cold start)", reqID, unit, ms)
 			up <- true // release the held request first, then record the time
 
 			if err := recordColdStart(unit, ms); err != nil {
-				log.Printf("Could not record cold start for %s: %v", unit, err)
+				log.Printf("[cacher] %s could not record the cold start for %s: %v", reqID, unit, err)
 			}
 			return true
 		}
@@ -218,7 +274,20 @@ func spinner(port string, req *http.Request, up chan bool) bool {
 		time.Sleep(100 * time.Millisecond)
 	}
 
-	log.Println("Failed to spin  up service.")
+	log.Printf("[cacher] %s %s started but didn't answer on :%s within %s; giving up", reqID, unit, port, coldStartTimeout)
 	up <- false
 	return false
+}
+
+// mib formats a KiB figure as MiB, for log lines.
+func mib(kib int) string {
+	return fmt.Sprintf("%.1f MiB", float64(kib)/1024)
+}
+
+// orNone joins items with ", ", or says "none".
+func orNone(items []string) string {
+	if len(items) == 0 {
+		return "none"
+	}
+	return strings.Join(items, ", ")
 }

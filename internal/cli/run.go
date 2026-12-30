@@ -23,24 +23,26 @@ func run(args []string, e *env) int {
 	}
 
 	// from here on every log line also goes to logs/YYYY-MM-DD.log
-	logDir, closeLogs := setupLogs(e.path)
+	logDir, closeLogs := setupLogs(e.path, true)
 	defer closeLogs()
-	if logDir != "" {
-		log.Printf("=== ram-cacher started (pid %d), logging to %s ===", os.Getpid(), logDir)
+	if logDir == "" {
+		logDir = "stderr only"
 	}
+	log.Printf("[cli] === ram-cacher started (pid %d), services from %s, logging to %s ===", os.Getpid(), e.path, logDir)
+	defer log.Printf("[cli] === ram-cacher stopped (pid %d) ===", os.Getpid()) // after the watcher has stopped
 
 	allProxyPs, allRealPs, err := proxy.GetPorts()
 	if err != nil {
-		log.Printf("Could not read proxy ports: %v", err)
+		log.Printf("[cli] could not read proxy ports: %v", err)
 		return 1
 	}
 
 	if len(allRealPs) != len(allProxyPs) {
-		log.Printf("Got %d proxy ports but %d real ports from services.json.", len(allProxyPs), len(allRealPs))
+		log.Printf("[cli] got %d proxy ports but %d real ports from services.json", len(allProxyPs), len(allRealPs))
 		return 1
 	}
 	if len(allRealPs) == 0 {
-		log.Printf("No services registered in %s. Add one with ram-cacher add.", e.path)
+		log.Printf("[cli] no services registered in %s. Add one with ram-cacher add", e.path)
 		return 1
 	}
 
@@ -50,6 +52,9 @@ func run(args []string, e *env) int {
 
 	stopWatcher := startWatcher(ctx, e.path)
 	defer stopWatcher()
+
+	// a [memory] line every MemoryLogInterval: available RAM and what the services are using
+	go cache.MemoryLogger(ctx, cache.MemoryLogInterval)
 
 	proxyChan := make(chan error)
 
@@ -69,14 +74,14 @@ func run(args []string, e *env) int {
 	for range allRealPs {
 		select {
 		case err := <-proxyChan: // one receive per proxy
-			log.Println(err)
+			log.Printf("[proxy] stopped: %v", err)
 		case <-ctx.Done():
-			log.Println("Shutting down.")
+			log.Println("[cli] shutting down: signal received")
 			return 0
 		}
 	}
 
-	log.Println("Every proxy has stopped.")
+	log.Println("[cli] every proxy has stopped")
 	return 1
 }
 
@@ -86,7 +91,7 @@ func run(args []string, e *env) int {
 func startWatcher(ctx context.Context, servicesPath string) (stop func()) {
 	script := findWatcher()
 	if script == "" {
-		log.Println("Warning: mem-watcher.sh not found next to the binary or in the current directory; RAM use won't be measured.")
+		log.Println("[cli] warning: mem-watcher.sh not found next to the binary or in the current directory; RAM use won't be measured")
 		return func() {}
 	}
 	if abs, err := filepath.Abs(servicesPath); err == nil {
@@ -95,8 +100,8 @@ func startWatcher(ctx context.Context, servicesPath string) (stop func()) {
 
 	ctx, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(ctx, "bash", script, servicesPath)
-	// its output goes through the log package: timestamped, "watcher: " in front, into the day's file
-	out := &lineLogger{prefix: "watcher: ", logf: func(s string) { log.Print(s) }}
+	// its output goes through the log package: timestamped, "[watcher] " in front, into the day's file
+	out := &lineLogger{prefix: "[watcher] ", logf: func(s string) { log.Print(s) }}
 	cmd.Stdout = out
 	cmd.Stderr = out
 	// its own process group, so stopping it also stops the `sleep` it's waiting in
@@ -106,17 +111,17 @@ func startWatcher(ctx context.Context, servicesPath string) (stop func()) {
 
 	if err := cmd.Start(); err != nil {
 		cancel()
-		log.Printf("Warning: could not start %s: %v; RAM use won't be measured.", script, err)
+		log.Printf("[cli] warning: could not start %s: %v; RAM use won't be measured", script, err)
 		return func() {}
 	}
-	log.Printf("Memory watcher started (%s, pid %d).", script, cmd.Process.Pid)
+	log.Printf("[cli] memory watcher started (%s, pid %d)", script, cmd.Process.Pid)
 
 	done := make(chan struct{})
 	go func() {
 		err := cmd.Wait() // also waits until all its output has been copied into out
 		out.Flush()
 		if ctx.Err() == nil {
-			log.Printf("Warning: memory watcher exited on its own (%v); RAM use is no longer being measured.", err)
+			log.Printf("[cli] warning: memory watcher exited on its own (%v); RAM use is no longer being measured", err)
 		}
 		close(done)
 	}()

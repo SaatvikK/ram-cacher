@@ -115,7 +115,7 @@ func TestLineLoggerConcurrent(t *testing.T) {
 
 func TestSetupLogs(t *testing.T) {
 	dir := t.TempDir()
-	logDir, closeLogs := setupLogs(filepath.Join(dir, "services.json"))
+	logDir, closeLogs := setupLogs(filepath.Join(dir, "services.json"), true)
 	if logDir != filepath.Join(dir, "logs") {
 		t.Fatalf("log dir %q", logDir)
 	}
@@ -130,7 +130,7 @@ func TestSetupLogs(t *testing.T) {
 	// the directory can't be made: stderr only, no panic
 	blocker := filepath.Join(dir, "file")
 	os.WriteFile(blocker, nil, 0o644)
-	if logDir, closeLogs := setupLogs(filepath.Join(blocker, "services.json")); logDir != "" {
+	if logDir, closeLogs := setupLogs(filepath.Join(blocker, "services.json"), true); logDir != "" {
 		t.Errorf("want no log dir when it can't be created, got %q", logDir)
 	} else {
 		closeLogs()
