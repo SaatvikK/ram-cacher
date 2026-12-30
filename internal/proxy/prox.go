@@ -31,7 +31,7 @@ func GetPorts() ([]string, []string, error) {
 	return proxyPorts, ports, nil
 }
 
-func SpinUpProxy(realp string, proxyp string, proxyChan chan error, mutex *sync.Mutex, inUse []string) {
+func SpinUpProxy(realp string, proxyp string, proxyChan chan error, mutex *sync.Mutex, inUse *cache.InUse) {
 	target, _ := url.Parse("http://localhost:" + realp)
 
 	proxy := &httputil.ReverseProxy{
@@ -46,6 +46,11 @@ func SpinUpProxy(realp string, proxyp string, proxyChan chan error, mutex *sync.
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		log.Printf("Incoming: %s proxied to %s from %s", r.Method, r.URL.Path, r.RemoteAddr)
 
+		// this service is busy until the handler returns, i.e. until proxy.ServeHTTP has sent
+		// the whole response (or the 503 below). defer runs on every way out, panics included.
+		inUse.Started(realp)
+		defer inUse.Finished(realp)
+
 		// count every request towards the service's frequency (fu). In the background, so the
 		// request isn't held up by the services.json write.
 		go func() {
@@ -54,7 +59,7 @@ func SpinUpProxy(realp string, proxyp string, proxyChan chan error, mutex *sync.
 			}
 		}()
 
-		ok, msg := cache.Cacher(realp, r, mutex)
+		ok, msg := cache.Cacher(realp, r, mutex, inUse)
 
 		if !ok {
 			log.Printf("Could not start service because '%s'", msg)

@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/SaatvikK/ram-cacher/internal/cache"
 	"github.com/SaatvikK/ram-cacher/internal/proxy"
 )
 
@@ -48,8 +49,8 @@ func run(args []string, e *env) int {
 	// wait group
 	var mutex sync.Mutex
 
-	// In-Use Group
-	var inUse []string // ports
+	// In-Use Group: tracks requests in flight per service, so evict skips busy ones
+	inUse := cache.NewInUse()
 
 	for i, _ := range allRealPs {
 		realp := allRealPs[i]

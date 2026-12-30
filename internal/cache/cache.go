@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 // reporting the start as failed. Tunable: see "Tuning" in the to-do list.
 var coldStartTimeout = 60 * time.Second
 
-func Cacher(port string, req *http.Request, mutex *sync.Mutex) (bool, string) {
+func Cacher(port string, req *http.Request, mutex *sync.Mutex, inUse *InUse) (bool, string) {
 	// check if the service is already up or not
 	if checkService(port) == true {
 		log.Println("HIT: Service already up, releasing request.")
@@ -60,7 +61,7 @@ func Cacher(port string, req *http.Request, mutex *sync.Mutex) (bool, string) {
 	// evict only if there isn't already enough free
 	toFree := memR - memA
 	if toFree > 0 {
-		if err := evict(toFree); err != nil {
+		if err := evict(toFree, inUse); err != nil {
 			mutex.Unlock()
 			return false, fmt.Sprintf("Could not free %d KiB: %v", toFree, err)
 		}
@@ -77,7 +78,7 @@ func Cacher(port string, req *http.Request, mutex *sync.Mutex) (bool, string) {
 	return true, ""
 }
 
-func evict(memDiff int /*, policy Policy*/) error {
+func evict(memDiff int, inUse *InUse /*, policy Policy*/) error {
 	ctx := context.Background()
 	conn, err := dbus.NewUserConnectionContext(ctx)
 	if err != nil {
@@ -98,6 +99,12 @@ func evict(memDiff int /*, policy Policy*/) error {
 			return fmt.Errorf("finding online services: %w", err)
 		}
 
+		// never evict a service that's in the middle of a request. Asked fresh on every pass.
+		busy := inUse.Busy()
+		onServices = slices.DeleteFunc(onServices, func(s OnlineService) bool {
+			return slices.Contains(busy, s.Port)
+		})
+
 		// evict is of type OnlineService
 		evict, priority := FAASCACHE(onServices)
 
@@ -105,7 +112,7 @@ func evict(memDiff int /*, policy Policy*/) error {
 		// FAASCACHE returns an empty OnlineService object with priority 0.
 		if evict.SDName == "" {
 			GDSF_L_UPDATE(priorities)
-			return errors.New("Available RAM is insufficient and no services are currently running that can be evicted. Could not start service.")
+			return errors.New("Available RAM is insufficient and no running service can be evicted (every one is busy with a request or has no memory figure). Could not start service.")
 		}
 
 		done := make(chan string)
