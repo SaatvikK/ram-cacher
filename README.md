@@ -2,6 +2,8 @@
 
 **Run more self-hosted services than your RAM can hold.**
 
+**Current version:** [v0.1.0-alpha.1](https://github.com/SaatvikK/ram-cacher/releases/tag/v0.1.0-alpha.1) (pre-release)
+
 RAM Cacher sits in front of your self-hosted services and keeps them running only when they're being used. When a request comes in for a service that's *not* running, it frees up memory by stopping the services least worth keeping, starts the one that was requested, and then lets the request through. From the client's side, the request just takes a moment longer.
 
 It treats your server's RAM like a cache: services are the cached objects, and a request
@@ -263,6 +265,8 @@ scratch/scratch-api.py           tiny test backend with /, /health and a 3 s /sl
 
 ## Roadmap
 
+### v0.1.0-alpha.1 (released)
+
 - [x] Probe, start and stop services through systemd's D-Bus API
 - [x] Live per-service memory use from systemd
 - [x] Measure cold-start times and request counts for each service, stored in `services.json`
@@ -274,7 +278,19 @@ scratch/scratch-api.py           tiny test backend with /, /health and a 3 s /sl
 - [x] Handle several cache misses at once (one at a time, so they can't compete for the same memory)
 - [x] A CLI for registering services and checking the cache's state
 - [x] Tagged daily log files
+
+### v0.2.0-alpha.1
+
 - [ ] Docker-based services
+
+### v0.3.0-alpha.1
+
+- [ ] Handle status pages and uptime monitors that check services through the proxy, so their checks don't wake evicted services or count as real use
+- [ ] Time limits on every systemd call in the miss path, so a stalled system can't hold up other requests (the start-job wait already has one)
+- [ ] Benchmark against plain swap on a memory-tight server
+
+### Later
+
 - [ ] Real-world testing, and tuning the timings and intervals from it
 - [ ] A configurable cold-start timeout for slow starters, such as Java apps
 - [ ] Wider test coverage
