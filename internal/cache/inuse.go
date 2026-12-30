@@ -29,6 +29,21 @@ func NewInUse() *InUse {
 	return u
 }
 
+// ------------------------------------------------------------------------
+
+func (u *InUse) changeUsage(msg InUseMsg, inUse map[string]int) map[string]int {
+	if msg.Started {
+		inUse[msg.Port]++
+	} else {
+		inUse[msg.Port]--
+		if inUse[msg.Port] <= 0 {
+			delete(inUse, msg.Port)
+		}
+	}
+
+	return inUse
+}
+
 // inUseService owns the counts: port → number of requests in flight. It handles one message at
 // a time, so a question from evict always sees every start/finish whose send has returned.
 func (u *InUse) inUseService() {
@@ -36,18 +51,16 @@ func (u *InUse) inUseService() {
 
 	for {
 		select {
+		// If channel in use, change the recording (++ or --)
 		case msg := <-u.inUseChan:
-			if msg.Started {
-				inUse[msg.Port]++
-			} else {
-				inUse[msg.Port]--
-				if inUse[msg.Port] <= 0 {
-					delete(inUse, msg.Port)
-				}
-			}
+
+			// Returning the inUse is irrelevant as it's a map (thus always a ref),
+			// but it's good for readability
+			inUse = u.changeUsage(msg, inUse)
 
 		case reply := <-u.busyChan:
-			// answer with a fresh slice, never the map itself: the map would then be shared
+			// cache.evict() uses u.Busy() (below) to send `u` a channel, which `u` can then use to
+			// send evict() a busy-ness report.
 			busy := make([]string, 0, len(inUse))
 			for port := range inUse {
 				busy = append(busy, port)
@@ -56,6 +69,8 @@ func (u *InUse) inUseService() {
 		}
 	}
 }
+
+// ------------------------------------------------------------------------
 
 // Started records that a request for the service on port has started.
 func (u *InUse) Started(port string) {
