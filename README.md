@@ -28,7 +28,7 @@ so there's no need to keep them all in memory at once.
 
 ## How it works
 
-<!--![Block diagram: client → reverse proxy → service, with the cache path off the proxy](block-diagram.png) -->
+<!--![Block diagram: client → reverse proxy → service, with the cache path off the proxy](diagrams/block-diagram.png) -->
 
 Each registered service gets its own proxy port. Every request goes through RAM Cacher:
 
