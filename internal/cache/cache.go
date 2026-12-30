@@ -12,7 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/coreos/go-systemd/v22/dbus"
+	sdbus "github.com/coreos/go-systemd/v22/dbus"
+	"github.com/godbus/dbus/v5"
 )
 
 // coldStartTimeout is how long spinner waits for a started service's port to answer before
@@ -115,9 +116,9 @@ func evict(memDiff int, inUse *InUse, reqID string /*, policy Policy*/) (err err
 	}()
 
 	ctx := context.Background()
-	conn, err := dbus.NewUserConnectionContext(ctx)
+	conn, err := sdbus.NewSystemConnectionContext(ctx)
 	if err != nil {
-		return fmt.Errorf("connecting to the systemd user bus: %w", err)
+		return fmt.Errorf("connecting to the systemd system bus: %w", err)
 	}
 	defer conn.Close()
 
@@ -172,7 +173,7 @@ func evict(memDiff int, inUse *InUse, reqID string /*, policy Policy*/) (err err
 		_, err = conn.StopUnitContext(ctx, evict.SDName, "replace", done)
 		if err != nil {
 			GDSF_L_UPDATE(priorities)
-			return fmt.Errorf("stopping %s: %w", evict.SDName, err)
+			return fmt.Errorf("stopping %s: %w", evict.SDName, explainDeniedPerms(err))
 		}
 
 		if result := <-done; result != "done" {
@@ -230,11 +231,11 @@ func spinner(port string, req *http.Request, up chan bool, reqID string) bool {
 		return false
 	}
 
-	// start it through systemd, same as `systemctl --user start <unit>`
+	// start it through systemd, same as `systemctl start <unit>`
 	ctx := req.Context()
-	conn, err := dbus.NewUserConnectionContext(ctx)
+	conn, err := sdbus.NewSystemConnectionContext(ctx)
 	if err != nil {
-		log.Printf("[cacher] %s can't start %s: connecting to the systemd user bus: %v", reqID, unit, err)
+		log.Printf("[cacher] %s can't start %s: connecting to the systemd system bus: %v", reqID, unit, err)
 		up <- false
 		return false
 	}
@@ -246,7 +247,7 @@ func spinner(port string, req *http.Request, up chan bool, reqID string) bool {
 
 	done := make(chan string)
 	if _, err := conn.StartUnitContext(ctx, unit, "replace", done); err != nil {
-		log.Printf("[cacher] %s can't start %s: %v", reqID, unit, err)
+		log.Printf("[cacher] %s can't start %s: %v", reqID, unit, explainDeniedPerms(err))
 		up <- false
 		return false
 	}
@@ -290,4 +291,22 @@ func orNone(items []string) string {
 		return "none"
 	}
 	return strings.Join(items, ", ")
+}
+
+// explainDeniedPerms adds what to do when systemd refused to start or stop a unit for lack of
+// permission. Reading unit state needs no root, but starting and stopping system units does.
+func explainDeniedPerms(err error) error {
+	var name string
+	var e dbus.Error
+	var ep *dbus.Error
+	switch {
+	case errors.As(err, &e):
+		name = e.Name
+	case errors.As(err, &ep):
+		name = ep.Name
+	}
+	if name == "org.freedesktop.DBus.Error.AccessDenied" || name == "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired" {
+		return fmt.Errorf("%w (starting and stopping system units needs root, or a polkit rule allowing this user to manage units)", err)
+	}
+	return err
 }

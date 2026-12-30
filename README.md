@@ -129,8 +129,10 @@ Only register a service if it's fine for it to be stopped when nobody is using i
 
 ## Requirements
 
-- Linux with systemd, with services running as **user units** for now (`systemctl --user`).
-  System-wide units are on the roadmap.
+- Linux with systemd. RAM Cacher manages **system units** (`systemctl start/stop`, not
+  `--user`). Reading their state needs no special rights, but starting and stopping them needs
+  **root**, or a polkit rule that lets your user manage units. Run every `ram-cacher` command
+  as the same user: if you use `sudo ram-cacher run`, use `sudo` for `add` and `remove` too.
 - Memory accounting turned on, so systemd can report each unit's memory use. This is the
   default on modern distros that use cgroup v2.
 - Go 1.26 or later, to build from source.
@@ -184,7 +186,7 @@ scratch/scratch-api.py           test backend
 - [x] GDSF / FaasCache eviction policy
 - [ ] Wire the cache into the reverse proxy, routing each request to its service
 - [ ] Protect services that are in the middle of a request from eviction
-- [ ] Support system-wide units as well as user units
+- [x] Manage system units (user units aren't supported)
 - [ ] Better estimates of how much memory a service needs *before* it starts
 - [ ] A configurable cold-start timeout for slow starters, such as Java apps
 - [ ] Handle several cache misses at once competing for the same freed memory

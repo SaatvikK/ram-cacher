@@ -86,12 +86,13 @@ type unitState struct {
 	MemKiB    uint64 // current memory use, KiB
 }
 
-// systemdStates looks units up on the systemd user bus, the same bus internal/cache uses.
+// systemdStates looks units up on the systemd system bus, the same bus internal/cache uses.
+// Reading needs no root.
 func systemdStates(units []string) (map[string]unitState, error) {
 	ctx := context.Background()
-	conn, err := dbus.NewUserConnectionContext(ctx)
+	conn, err := dbus.NewSystemConnectionContext(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("connecting to the systemd user bus: %w", err)
+		return nil, fmt.Errorf("connecting to the systemd system bus: %w", err)
 	}
 	defer conn.Close()
 

@@ -21,7 +21,7 @@ Usage:
   ram-cacher help                     show this help
 
 add flags:
-  --unit         systemd user unit, e.g. memos.service (".service" is added if left off)
+  --unit         systemd unit, e.g. memos.service (".service" is added if left off)
   --port         port the service itself listens on
   --proxyp       port RAM Cacher listens on for it; point clients here
   --ram          how much RAM it uses when running, in MiB (a first estimate;
@@ -31,6 +31,9 @@ add flags:
 
 add and remove refuse to run while ram-cacher is running: stop it, make the change,
 then start it again so the proxies pick it up.
+
+ram-cacher starts and stops system units, which needs root (or a polkit rule). Run every
+command as the same user: if you run "sudo ram-cacher run", use sudo for add and remove too.
 `
 
 // env is everything a command touches outside itself, so tests can swap it out.
@@ -39,7 +42,7 @@ type env struct {
 	out, errOut io.Writer
 	path        string // services.json
 	interactive bool   // stdin is a terminal, so add may prompt
-	// systemd looks up the given units on the systemd user bus.
+	// systemd looks up the given units on the systemd system bus.
 	systemd func(units []string) (map[string]unitState, error)
 }
 

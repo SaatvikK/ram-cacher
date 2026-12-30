@@ -56,7 +56,7 @@ func add(args []string, e *env) int {
 		value  *string
 		prompt string
 	}{
-		{"unit", unit, "Systemd user unit (e.g. memos.service)"},
+		{"unit", unit, "Systemd unit (e.g. memos.service)"},
 		{"port", port, "Port the service listens on"},
 		{"proxyp", proxyp, "Port RAM Cacher should listen on for it"},
 		{"ram", ram, "RAM it uses when running, in MiB (a first estimate)"},
@@ -145,7 +145,7 @@ func add(args []string, e *env) int {
 		return fail(err)
 	}
 	if st := states[s.SystemdName]; st.LoadState != "loaded" {
-		return fail(fmt.Errorf("systemd user unit %s can't be used (load state %q). It needs a unit file that systemctl --user can start", s.SystemdName, st.LoadState))
+		return fail(fmt.Errorf("systemd unit %s can't be used (load state %q). It needs a unit file that systemctl can start", s.SystemdName, st.LoadState))
 	}
 
 	if err := cache.WriteServices(e.path, append(services, s)); err != nil {

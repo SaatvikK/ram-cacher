@@ -19,14 +19,14 @@ sample() {
     units=$(jq -r '.[] | "\(.systemd_name) \(.port)"' "$SERVICES") || return 1
 
     while read -r unit port; do
-        systemctl --user is-active --quiet "$unit" || continue # not running: skip
+        systemctl is-active --quiet "$unit" || continue # not running: skip
 
         # still starting: systemd says "active" as soon as the process exists, before the app
         # has allocated its memory. Only sample once its port is listening, the same point at
         # which the cacher treats it as up.
         [[ -n "$(ss -Htln "sport = :$port" 2>/dev/null)" ]] || continue
 
-        bytes=$(systemctl --user show -p MemoryCurrent --value "$unit") || continue
+        bytes=$(systemctl show -p MemoryCurrent --value "$unit") || continue
         [[ "$bytes" =~ ^[0-9]+$ ]] || continue # "[not set]" or "infinity": no accounting, skip
 
         samples=$(jq --arg u "$unit" --argjson k $((bytes / 1024)) '. + {($u): $k}' <<<"$samples") || return 1

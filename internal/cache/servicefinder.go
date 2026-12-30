@@ -218,10 +218,10 @@ func FindServices(path string) ([]Service, error) {
 }
 
 func findProcesses(sysdnames []string) ([]string, []uint32, []uint64, error) {
-	ctx := context.Background()                     // a real context, never nil
-	conn, err := dbus.NewUserConnectionContext(ctx) // NewSystemConnectionContext for system units
+	ctx := context.Background()                       // a real context, never nil
+	conn, err := dbus.NewSystemConnectionContext(ctx) // system units; reading needs no root
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("connecting to the systemd user bus: %w", err)
+		return nil, nil, nil, fmt.Errorf("connecting to the systemd system bus: %w", err)
 	}
 	defer conn.Close()
 
