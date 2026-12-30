@@ -5,6 +5,9 @@
 *.test
 *.out
 
+# Logs from ram-cacher run
+/logs/
+
 # Go workspace / vendor
 /go.work
 /go.work.sum

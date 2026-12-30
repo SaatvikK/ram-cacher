@@ -22,6 +22,13 @@ func run(args []string, e *env) int {
 		return 2
 	}
 
+	// from here on every log line also goes to logs/YYYY-MM-DD.log
+	logDir, closeLogs := setupLogs(e.path)
+	defer closeLogs()
+	if logDir != "" {
+		log.Printf("=== ram-cacher started (pid %d), logging to %s ===", os.Getpid(), logDir)
+	}
+
 	allProxyPs, allRealPs, err := proxy.GetPorts()
 	if err != nil {
 		log.Printf("Could not read proxy ports: %v", err)
@@ -62,7 +69,7 @@ func run(args []string, e *env) int {
 	for range allRealPs {
 		select {
 		case err := <-proxyChan: // one receive per proxy
-			fmt.Println(err)
+			log.Println(err)
 		case <-ctx.Done():
 			log.Println("Shutting down.")
 			return 0
@@ -88,8 +95,10 @@ func startWatcher(ctx context.Context, servicesPath string) (stop func()) {
 
 	ctx, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(ctx, "bash", script, servicesPath)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	// its output goes through the log package: timestamped, "watcher: " in front, into the day's file
+	out := &lineLogger{prefix: "watcher: ", logf: func(s string) { log.Print(s) }}
+	cmd.Stdout = out
+	cmd.Stderr = out
 	// its own process group, so stopping it also stops the `sleep` it's waiting in
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
@@ -104,7 +113,8 @@ func startWatcher(ctx context.Context, servicesPath string) (stop func()) {
 
 	done := make(chan struct{})
 	go func() {
-		err := cmd.Wait()
+		err := cmd.Wait() // also waits until all its output has been copied into out
+		out.Flush()
 		if ctx.Err() == nil {
 			log.Printf("Warning: memory watcher exited on its own (%v); RAM use is no longer being measured.", err)
 		}
